@@ -240,6 +240,7 @@ const state = { info: null, view: "home", stack: [], scan: { running: false, fou
 
 function go(view, params = {}, replace = false) {
   if (!replace && state.view !== view) state.stack.push(state.view);
+  if (state.view === "run" && view !== "run") state.runLabel = "";
   state.view = view;
   Object.assign(state, params);
   render();
@@ -248,6 +249,7 @@ function go(view, params = {}, replace = false) {
 function back() {
   if (state.view === "run" && state.job && state.job.status === "running") { toast("Setup is still running. It'll keep going if you leave the app open."); return; }
   const previous = state.stack.pop() || "home";
+  if (state.view === "run") state.runLabel = "";
   state.view = previous;
   render();
 }
@@ -390,9 +392,10 @@ function deviceRow(device) {
   const when = device.lastSetup ? `set up ${relTime(device.lastSetup)}` : "not set up yet";
   return `<button class="key" data-device="${esc(device.id)}">
     <span class="glyph">${esc(GLYPH[device.profile] || "TV")}</span>
-    <span class="grow"><span class="title">${esc(device.name || "TV")}</span><span class="sub">${esc(device.ip)}, ${esc(device.os || device.platform)}, ${esc(when)}</span></span>
+    <span class="grow"><span class="title">${esc(tvLabel(device))}</span><span class="sub">${device.tvName && device.name ? `${esc(device.name)}, ` : ""}${esc(device.ip)}, ${esc(device.os || device.platform)}, ${esc(when)}</span></span>
     <span class="chev">›</span></button>`;
 }
+function tvLabel(device) { return device.tvName || device.name || "TV"; }
 function relTime(t) {
   const m = Math.round((Date.now() - t) / 60000);
   if (m < 2) return "just now"; if (m < 60) return `${m} min ago`;
@@ -904,18 +907,21 @@ function viewRun() {
   }).join("");
   const failedSteps = j.steps.filter((st) => st.status === "failed");
   const done = j.status === "done" && !failedSteps.length; const partial = j.status === "done" && failedSteps.length > 0; const failed = j.status === "failed";
-  $("view").innerHTML = `<h2>${esc(state.summary?.name || "Your TV")}</h2>
+  const renamed = j.result?.kind === "rename";
+  $("view").innerHTML = `<h2>${esc(state.runLabel || state.summary?.name || "Your TV")}</h2>
     <p class="lede">${done ? "All done." : partial ? "Mostly done. One part needs another try." : failed ? "Setup stopped." : "Keep this screen open. You can put the remote down unless a yellow step asks for you."}</p>
     <div id="signin-slot">${state.signinUrl && !done && !failed ? signinHtml() : ""}</div>
     <ul class="steps">${stepHtml}</ul>
-    ${done ? `<div class="result ok"><b>Ready to watch.</b><p class="small muted" style="margin:6px 0 0">Nuvio is on the TV. Saved here so updates take one tap next time.</p></div>` : ""}
-    ${partial ? `<div class="result bad"><b>${esc(failedSteps.map((st) => st.label).join(", "))} didn't finish</b><p class="small muted" style="margin:6px 0 0">${esc(failedSteps[0].detail)} Everything else is done. Running setup again only redoes what's needed.</p></div>` : ""}
+    ${done && renamed ? `<div class="result ok"><b>Renamed.</b><p class="small muted" style="margin:6px 0 0">${esc(j.result.message)}</p></div>` : ""}
+    ${done && !renamed ? `<div class="result ok"><b>Ready to watch.</b><p class="small muted" style="margin:6px 0 0">Nuvio is on the TV. Saved here so updates take one tap next time.</p></div>` : ""}
+    ${partial && renamed ? `<div class="result bad"><b>${esc(failedSteps[0].label)} didn't finish</b><p class="small muted" style="margin:6px 0 0">${esc(failedSteps[0].detail)} ${esc(j.result.message || "")}</p></div>` : ""}
+    ${partial && !renamed ? `<div class="result bad"><b>${esc(failedSteps.map((st) => st.label).join(", "))} didn't finish</b><p class="small muted" style="margin:6px 0 0">${esc(failedSteps[0].detail)} Everything else is done. Running setup again only redoes what's needed.</p></div>` : ""}
     ${failed ? `<div class="result bad"><b>${esc(j.error || "Something went wrong")}</b><p class="small muted" style="margin:6px 0 0">Steps that finished stay done. Fix the problem above and run setup again; it picks up safely.</p></div>` : ""}
     <details class="log"><summary>Details</summary><div class="logbox" id="logbox">${state.log.map((l) => `<div class="${l.type}">${esc(l.text)}</div>`).join("")}</div></details>`;
   if (done || failed || partial) {
     keepAwake(false);
-    const home = () => { state.stack = []; state.view = "home"; refreshInfo().then(render); };
-    if (done || !state.summary || j.title === "Undoing changes") setDock("Done", "Back to your TVs", home, { pulse: done });
+    const home = () => { state.stack = []; state.view = "home"; state.runLabel = ""; refreshInfo().then(render); };
+    if (done || renamed || !state.summary || j.title === "Undoing changes") setDock("Done", "Back to your TVs", home, { pulse: done });
     else setDock("Try again", "Runs setup again; finished parts are quick", () => startRun());
   } else setDock("Working…", "Keep the app open", null, { enabled: false });
 }
@@ -966,9 +972,10 @@ function connectEvents() {
 function openDevice(id) {
   const d = state.info.devices.find((item) => item.id === id);
   if (!d) return;
-  openSheet(`<h2>${esc(d.name)}</h2><p class="lede">${esc(d.ip)}, ${esc(d.os || d.platform)}</p>
+  openSheet(`<h2>${esc(tvLabel(d))}</h2><p class="lede">${d.tvName && d.name ? `${esc(d.name)}, ` : ""}${esc(d.ip)}, ${esc(d.os || d.platform)}</p>
     <button class="key" id="dv-setup"><span class="grow"><span class="title">${d.lastSetup ? "Update Nuvio and re-run setup" : "Set up this TV"}</span><span class="sub">Connects, then shows the plan before changing anything</span></span><span class="chev">›</span></button>
-    ${d.platform === "android" ? `<button class="key" id="dv-open"><span class="grow"><span class="title">Open Nuvio on the TV</span></span><span class="chev">›</span></button>` : ""}
+    ${d.platform === "android" ? `<button class="key" id="dv-open"><span class="grow"><span class="title">Open Nuvio on the TV</span></span><span class="chev">›</span></button>
+      <button class="key" id="dv-rename"><span class="glyph">Aa</span><span class="grow"><span class="title">Rename</span><span class="sub">${d.tvName ? `Called “${esc(d.tvName)}” in Cast, Google Home and Bluetooth` : "Set the name Cast, Google Home and Bluetooth show"}</span></span><span class="chev">›</span></button>` : ""}
     ${d.profile === "lg-rooted" ? `<h3>Home takeover</h3>
       <button class="key" id="dv-lglearn"><span class="glyph">Bt</span><span class="grow"><span class="title">Learn a button</span><span class="sub">For remotes whose Home or app buttons use other IDs</span></span><span class="chev">›</span></button>
       <button class="key" id="dv-lgundo"><span class="glyph">↺</span><span class="grow"><span class="title">Give Home back to LG</span><span class="sub">Removes TV Setup's button mappings and the power-on script</span></span><span class="chev">›</span></button>` : ""}
@@ -998,9 +1005,52 @@ function openDevice(id) {
       try { const { jobId } = await invoke("device:run", { profile: "lg-rooted", ip: d.ip, choices }); state.log = []; state.job = { id: jobId, status: "running", steps: [], title: "Mapping the button" }; keepAwake(true); go("run"); } catch (e) { toast(e.message, 5000); }
     });
   });
+  $("dv-rename")?.addEventListener("click", () => { closeSheet(); openRenameSheet(d); });
   $("dv-look")?.addEventListener("click", () => { closeSheet(); openLookSheet(d); });
   $("dv-keys")?.addEventListener("click", () => { closeSheet(); openButtonsSheet(d); });
   $("dv-start")?.addEventListener("click", () => { closeSheet(); openStartSheet(d); });
+}
+
+// ---------------- Rename (Android TV, Google TV, Shield, onn, Fire TV) ----------------
+const ROOMS = ["Living Room", "Bedroom", "Family Room", "Kitchen", "Office", "Kids Room", "Game Room", "Garage"];
+const SHORT_HW = { shield: "Shield", onn: "onn", firetv: "Fire TV", sony: "BRAVIA", androidtv: "TV" };
+function shortHw(d) { return SHORT_HW[d.profile] || "TV"; }
+
+function openRenameSheet(d) {
+  const others = state.info.devices.filter((o) => o.id !== d.id && o.platform === "android" && o.ip);
+  const swappable = others.filter((o) => o.tvName && d.tvName && o.tvName !== d.tvName);
+  openSheet(`<h2>Rename</h2><p class="lede">The name Cast, Google Home, Bluetooth and your router show for ${esc(d.name || "this TV")}.</p>
+    <label class="field"><span>New name</span><input type="text" id="rn-name" maxlength="40" autocomplete="off" autocapitalize="words" placeholder="Bedroom ${esc(shortHw(d))}" value="${esc(d.tvName || "")}"></label>
+    <div class="chips">${ROOMS.map((r) => `<button class="chip" data-room="${esc(r)}">${esc(r)}</button>`).join("")}</div>
+    <div class="group">${toggle("rn-restart", true, "Restart the TV after renaming", "So Cast and Bluetooth show the new name right away. Takes about a minute.")}</div>
+    ${d.profile === "firetv" ? `<p class="small muted">Fire TV: the Alexa and Fire TV apps show the name from your Amazon account (Manage Your Content and Devices). This changes the TV's own name.</p>` : ""}
+    <button class="btn full primary" id="rn-save">Rename</button>
+    ${swappable.length ? `<h3>Moved rooms?</h3>${swappable.map((o) => `<button class="key" data-swap="${esc(o.id)}"><span class="glyph">⇄</span><span class="grow"><span class="title">Swap names with ${esc(o.tvName)}</span><span class="sub">This becomes “${esc(o.tvName)}”, that one becomes “${esc(d.tvName)}”</span></span><span class="chev">›</span></button>`).join("")}` : ""}`);
+  const input = $("rn-name");
+  document.querySelectorAll("[data-room]").forEach((el) => el.onclick = (e) => { e.preventDefault(); input.value = `${el.dataset.room} ${shortHw(d)}`; input.focus(); });
+  const restart = () => document.querySelector('input[name="rn-restart"]')?.checked !== false;
+  $("rn-save").onclick = () => {
+    const name = input.value.trim();
+    if (!name) { toast("Type a name for the TV."); return; }
+    if (name === d.tvName && !restart()) { closeSheet(); return; }
+    closeSheet();
+    startRename([{ ip: d.ip, deviceKey: d.id, name }], restart(), tvLabel(d));
+  };
+  document.querySelectorAll("[data-swap]").forEach((el) => el.onclick = () => {
+    const o = others.find((item) => item.id === el.dataset.swap);
+    if (!o) return;
+    closeSheet();
+    startRename([{ ip: d.ip, deviceKey: d.id, name: o.tvName }, { ip: o.ip, deviceKey: o.id, name: d.tvName }], restart(), `${d.tvName} ⇄ ${o.tvName}`);
+  });
+}
+
+async function startRename(targets, restart, label) {
+  try {
+    const { jobId } = await invoke("device:rename", { targets, restart });
+    state.log = []; state.runLabel = label;
+    state.job = { id: jobId, status: "running", steps: [], title: targets.length > 1 ? "Swapping TV names" : "Renaming your TV" };
+    keepAwake(true); go("run");
+  } catch (e) { toast(e.message, 5000); }
 }
 
 // ---------------- Android home screen: looks, remote buttons, power-on app ----------------

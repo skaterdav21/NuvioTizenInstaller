@@ -66,6 +66,7 @@ jobs:
         run: |
           node tests/test-adb.js
           node tests/test-android.js
+          node tests/test-android-rename.js
           node tests/test-android-horizon.js
           node tests/test-lg.js
           node tests/test-samsung-push.js

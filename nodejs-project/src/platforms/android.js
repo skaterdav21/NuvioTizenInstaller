@@ -144,12 +144,14 @@ async function inspect({ ip, profile }, { onAuthPrompt } = {}) {
   const nuvioInstalled = ["com.nuvio.tv", "space.nuvio.nativelegacy"].filter((pkg) => device.packages.has(pkg));
   const deviceKey = `android-${device.serial || ip}`;
   const undo = await store.getUndo(deviceKey);
+  const tvName = await readName(adb).catch(() => "");
   const summary = {
     platform: "android",
     profile,
     ip,
     deviceKey,
     name: `${device.manufacturer} ${device.model}`.trim(),
+    tvName,
     manufacturer: device.manufacturer,
     model: device.model,
     codename: device.device,
@@ -180,7 +182,7 @@ async function inspect({ ip, profile }, { onAuthPrompt } = {}) {
     undoAvailable: Boolean(undo.disabled.length || undo.stockLauncher || undo.homeMode)
   };
   await store.saveDevice({
-    id: deviceKey, platform: "android", profile, ip, name: summary.name, model: device.model, serial: device.serial, os: summary.os, abi: device.abi
+    id: deviceKey, platform: "android", profile, ip, name: summary.name, tvName, model: device.model, serial: device.serial, os: summary.os, abi: device.abi
   });
   return summary;
 }
@@ -630,4 +632,68 @@ async function launch({ ip, pkg }) {
   return true;
 }
 
-module.exports = { init, inspect, run, undo, launch, stepsFor, readDevice, getConnection, customizeHome, listApps, learnButton, appLabel, LAUNCHER_PKG };
+// ---- Rename ---------------------------------------------------------------------------
+// Android TV, Google TV and the Shield use one name for Cast, Google Home, Bluetooth and the
+// network: settings global device_name. Bluetooth keeps its own copy (secure bluetooth_name).
+// Cast and Bluetooth only reread them at boot, so a restart makes every app see the new name.
+
+const NAME_MAX = 40;
+
+function cleanName(value) {
+  const name = String(value ?? "").replace(/[\u0000-\u001f\u007f]/g, "").replace(/\s+/g, " ").trim();
+  if (!name) throw new Error("Type a name for the TV.");
+  if ([...name].length > NAME_MAX) throw new Error(`Keep the name to ${NAME_MAX} characters or fewer.`);
+  return name;
+}
+
+async function readName(adb) {
+  const out = (await adb.shell("settings get global device_name 2>/dev/null")).trim();
+  return out && out !== "null" ? out : "";
+}
+
+function renameSteps(targets, restart) {
+  return targets.map((target, index) => ({
+    id: `t${index}`,
+    label: `${target.current ? `${target.current} → ` : "Rename to "}${target.name}${restart ? ", then restart" : ""}`
+  }));
+}
+
+// targets: [{ ip, deviceKey, name }]. Two targets = swap; both are renamed before either restarts,
+// so a swap never leaves two boxes with the same name if a restart is slow.
+async function rename({ targets, restart = true }, job) {
+  const done = [];
+  for (const [index, target] of targets.entries()) {
+    await job.run(`t${index}`, async (step) => {
+      step.detail("Connecting");
+      const adb = await getConnection(target.ip, { onAuthPrompt: () => step.waiting("On the TV, choose Allow on \"Allow USB debugging?\" and tick Always allow.") });
+      step.resume("Connected");
+      const before = await readName(adb);
+      const quoted = shellQuote(target.name);
+      await adb.shell(`settings put global device_name ${quoted}; settings put secure bluetooth_name ${quoted}; true`);
+      const after = await readName(adb);
+      if (after !== target.name) throw new Error(`The TV kept "${after || before || "its old name"}". Try renaming it in the TV's Settings > About > Device name.`);
+      if (target.deviceKey) await store.saveDevice({ id: target.deviceKey, tvName: target.name, previousTvName: before || "" });
+      done.push({ index, target, adb, before });
+      return before && before !== target.name ? `Was "${before}"` : "Name saved";
+    }, { optional: true });
+  }
+  if (restart) {
+    for (const { index, target, adb } of done) {
+      const step = job.step(`t${index}`);
+      step.resume("Restarting so Cast and Bluetooth pick up the name");
+      // The TV drops the connection as it goes down; that's the expected outcome here.
+      await adb.shell("reboot", 8000).catch(() => {});
+      adb.close?.();
+      connections.delete(target.ip);
+      step.done(`Restarting now, back in about a minute as "${target.name}"`);
+    }
+  }
+  const failed = targets.length - done.length;
+  const names = done.map(({ target }) => `"${target.name}"`).join(" and ");
+  const message = !done.length ? "" : restart
+    ? `Renamed to ${names}. Give ${done.length > 1 ? "them" : "it"} a minute to restart; Cast, Google Home and Bluetooth show the new name after that.`
+    : `Renamed to ${names}. The TV's Settings show it now; Cast and Bluetooth switch over at the next restart.`;
+  return { kind: "rename", message, failed };
+}
+
+module.exports = { init, inspect, run, undo, launch, stepsFor, readDevice, getConnection, customizeHome, listApps, learnButton, appLabel, LAUNCHER_PKG, cleanName, readName, rename, renameSteps, NAME_MAX };

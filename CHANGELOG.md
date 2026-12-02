@@ -1,3 +1,9 @@
+## 1.11.0
+
+- **Rename a TV (Android TV, Google TV, Shield, onn, Fire TV).** On a saved TV's page, **Rename** sets the name that Cast, Google Home, Bluetooth and your router show. Type a name or tap a room to fill in something like "Bedroom onn". By default TV Setup restarts the TV afterward so Cast and Bluetooth switch to the new name right away (about a minute). Turn that off and they switch at the next restart.
+- **Swap names.** Moved two boxes between rooms? On either one's Rename page, **Swap names with…** renames both in one go. Both get renamed before either restarts.
+- Saved TVs now show their own name (like "Bedroom Shield") first, with the model underneath.
+
 ## 1.10.0
 
 - **Rooted LG TVs: full Home takeover.** New **LG TV (rooted)** option for TVs with Homebrew Channel (root status ok, SSH on). TV Setup signs in as root (Homebrew Channel's default password once, then a key it leaves on the TV), installs TV Home, Nuvio Legacy and LG Input Hook, makes the **Home button open TV Home** instead of LG's home bar, opens TV Home at power-on, and can point the Netflix, Prime Video and Disney+ buttons at Nuvio. On the TV's page: **Learn a button** for other remotes, and **Give Home back to LG** to undo. Your own Input Hook bindings are left alone.

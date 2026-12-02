@@ -108,6 +108,27 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   ], (job) => android.undo(request, job)));
 
   handlers.set("device:launch", async (_event, request) => android.launch(request));
+
+  // Rename an Android TV / Google TV / Shield / onn (one target), or swap the names of two.
+  handlers.set("device:rename", async (_event, request = {}) => {
+    const list = Array.isArray(request.targets) ? request.targets : [];
+    if (!list.length || list.length > 2) throw new Error("Pick one TV to rename, or two to swap.");
+    const targets = [];
+    for (const item of list) {
+      const ip = String(item?.ip || "").trim();
+      if (!/^[\w.-]+(:\d+)?$/.test(ip)) throw new Error("That TV has no saved IP address. Connect to it once first.");
+      const record = item.deviceKey ? await store.getDevice(String(item.deviceKey)) : null;
+      if (record && record.platform !== "android") throw new Error("Renaming works on Android TV, Google TV, Shield, onn and Fire TV.");
+      targets.push({ ip, deviceKey: record?.id || "", name: android.cleanName(item.name), current: record?.tvName || "" });
+    }
+    if (targets.length === 2) {
+      if (targets[0].ip === targets[1].ip) throw new Error("Pick two different TVs to swap.");
+      if (targets[0].name.toLowerCase() === targets[1].name.toLowerCase()) throw new Error("The two TVs would end up with the same name.");
+    }
+    const restart = request.restart !== false;
+    const title = targets.length === 2 ? "Swapping TV names" : "Renaming your TV";
+    return startJob(title, android.renameSteps(targets, restart), (job) => android.rename({ targets, restart }, job));
+  });
   handlers.set("lgroot:learn", async (_event, request) => lgRoot.learnButton(request));
   handlers.set("lgroot:undo", async (_event, request) => lgRoot.undo(request));
 
