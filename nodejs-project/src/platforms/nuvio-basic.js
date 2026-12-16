@@ -16,7 +16,7 @@ const JSZip = require("jszip");
 
 const APP_DIR = path.join(__dirname, "..", "..", "tizen", "nuvio_basic");
 const APP_IDS = ["NuvBasic01.NuvioBasic", "NuvBasic01"];
-const VERSION = "1.0.0";
+const VERSION = "1.1.0";
 const CINEMETA = "https://v3-cinemeta.strem.io";
 
 const DEFAULT_CATALOGS = [
@@ -26,7 +26,56 @@ const DEFAULT_CATALOGS = [
   { name: "Featured Series", addon: CINEMETA, type: "series", id: "imdbRating" }
 ];
 
-const DEFAULTS = { streamAddons: [], maxRes: 2160, lang: "en", autoNext: true, catalogs: DEFAULT_CATALOGS, metaAddon: CINEMETA };
+const DEFAULTS = { streamAddons: [], maxRes: 1080, lang: "en", autoNext: true, catalogs: DEFAULT_CATALOGS, metaAddon: CINEMETA, scrapers: { torrentsdb: true, comet: true } };
+
+// ---- Extra scrapers, made from the debrid key already in a Torrentio-style link.
+const DEBRID = ["realdebrid", "alldebrid", "premiumize", "torbox", "debridlink", "offcloud", "easydebrid"];
+const COMET_DEBRID = new Set(["realdebrid", "alldebrid", "premiumize", "torbox", "debridlink", "offcloud", "easydebrid"]);
+
+function debridFrom(addons) {
+  for (const u of addons) {
+    const m = /^https?:\/\/([^/]+)\/([^/]+)\/manifest\.json/i.exec(u);
+    if (!m) continue;
+    const seg = decodeURIComponent(m[2]);
+    for (const part of seg.split("|")) {
+      const kv = /^([a-z]+)=(.+)$/.exec(part);
+      if (kv && DEBRID.includes(kv[1]) && kv[2].length > 8) {
+        return { service: kv[1], key: kv[2], torrentioOpts: /torrentio\.strem\.fun$/i.test(m[1]) ? m[2] : "" };
+      }
+    }
+  }
+  return null;
+}
+
+// Comet reads standard base64 JSON from one path segment, so the encoding must not contain "/".
+// Extra spaces in the JSON shift the encoding until it's clean.
+function cometConfig(d) {
+  const body = { debridService: d.service, debridApiKey: d.key, cachedOnly: true };
+  let json = JSON.stringify(body);
+  for (let i = 0; i < 12; i++) {
+    const b = Buffer.from(json).toString("base64");
+    if (!/[/+]/.test(b)) return b;
+    json = json.replace(/}$/, " }");
+  }
+  return encodeURIComponent(Buffer.from(JSON.stringify(body)).toString("base64"));
+}
+
+const SCRAPERS = [
+  { id: "torrentsdb", name: "TorrentsDB", note: "Torrentio fork with more sites", url: (d) => `https://torrentsdb.com/${d.torrentioOpts || `${d.service}=${d.key}`}/manifest.json` },
+  { id: "comet", name: "Comet", note: "Fast debrid search", url: (d) => (COMET_DEBRID.has(d.service) ? `https://comet.elfhosted.com/${cometConfig(d)}/manifest.json` : null) }
+];
+
+function extras(cfg) {
+  const d = debridFrom(cfg.streamAddons);
+  return SCRAPERS.map((s) => {
+    const url = d ? s.url(d) : null;
+    return { id: s.id, name: s.name, note: s.note, available: !!url, on: !!url && cfg.scrapers?.[s.id] !== false, url };
+  });
+}
+
+function allAddons(cfg) {
+  return cleanAddons(cfg.streamAddons.concat(extras(cfg).filter((x) => x.on).map((x) => x.url)));
+}
 
 let store = null;
 let dataDir = "";
@@ -53,6 +102,8 @@ function normalize(input = {}) {
   const cfg = { ...DEFAULTS, ...input };
   cfg.streamAddons = cleanAddons(cfg.streamAddons);
   cfg.maxRes = Number(cfg.maxRes) >= 2160 ? 2160 : 1080;
+  cfg.scrapers = { ...DEFAULTS.scrapers, ...(cfg.scrapers || {}) };
+  delete cfg.extras;
   cfg.lang = cfg.lang === "any" ? "any" : "en";
   cfg.autoNext = cfg.autoNext !== false;
   if (!/^https?:\/\//i.test(cfg.metaAddon || "")) cfg.metaAddon = CINEMETA;
@@ -66,15 +117,17 @@ async function getConfig() {
   const saved = settings.basic || {};
   // First time: start from the addon links already entered for the older-Samsung Nuvio Lite.
   if (!saved.streamAddons?.length && settings.orsay?.streamAddons?.length) {
-    return normalize({ ...saved, streamAddons: settings.orsay.streamAddons });
+    return withExtras(normalize({ ...saved, streamAddons: settings.orsay.streamAddons }));
   }
-  return normalize(saved);
+  return withExtras(normalize(saved));
 }
+
+function withExtras(cfg) { return { ...cfg, extras: extras(cfg) }; }
 
 async function setConfig(patch = {}) {
   const next = normalize({ ...(await getConfig()), ...patch });
   await store.setSettings({ basic: next });
-  return next;
+  return withExtras(next);
 }
 
 // The Orsay Relay Worker (if the user deployed one) doubles as a fallback for hosts the TV can't
@@ -90,7 +143,7 @@ async function tvConfig(cfg) {
   return {
     version: VERSION,
     builtAt: new Date(Date.now() - new Date().getTimezoneOffset() * 60000).toISOString().slice(0, 16).replace("T", " "),
-    streamAddons: cfg.streamAddons,
+    streamAddons: allAddons(cfg),
     metaAddon: cfg.metaAddon,
     catalogs: cfg.catalogs,
     maxRes: cfg.maxRes,
@@ -115,7 +168,7 @@ async function build(cfgInput, outDir) {
   await fsp.mkdir(dir, { recursive: true });
   const out = path.join(dir, `NuvioBasic-${VERSION}.wgt`);
   await fsp.writeFile(out, buffer);
-  return { path: out, config: conf, addons: cfg.streamAddons.length };
+  return { path: out, config: conf, addons: conf.streamAddons.length };
 }
 
-module.exports = { init, getConfig, setConfig, build, normalize, cleanAddons, APP_IDS, VERSION, APP_DIR };
+module.exports = { init, getConfig, setConfig, build, normalize, cleanAddons, extras, debridFrom, cometConfig, APP_IDS, VERSION, APP_DIR };

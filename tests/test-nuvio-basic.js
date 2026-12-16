@@ -64,36 +64,31 @@ t("next episode", () => {
 
 // ---------------------------------------------------------------- ranking
 const S = (name, title, extra = {}) => ({ name, title, url: "http://x/" + encodeURIComponent(title), ...extra });
-t("ranking for an episode", () => {
+t("ranking: just a good 1080p English source", () => {
   const list = [
-    S("[RD+] Torrentio\n4k", "The.Show.S02E03.2160p.ITA.WEB-DL 🇮🇹\n💾 6.1 GB"),
-    S("[RD+] Torrentio\n1080p", "The.Show.S02E04.1080p.WEB-DL-NTb\n💾 1.9 GB"),
-    S("[RD+] Torrentio\n4k DV", "The.Show.S02E03.2160p.DV.WEB-DL.DDP5.1-FLUX\n💾 9 GB"),
-    S("[RD download] Torrentio\n1080p", "The.Show.S02E03.1080p.WEB-DL-GRP\n💾 2 GB"),
-    S("[RD+] Torrentio\n1080p", "The.Show.S02E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb\n💾 2.4 GB"),
-    S("[RD+] Torrentio\n4k", "The.Show.S02E03.2160p.BluRay.REMUX.HEVC.TrueHD.7.1.Atmos-FGT\n💾 60 GB"),
-    S("[RD+] Torrentio\n4k HDR", "The.Show.S02E03.2160p.WEB-DL.DDP5.1.HDR.H.265-NTb\n💾 8 GB"),
+    S("[RD+] Torrentio\n4k", "The.Show.S02E03.2160p.ITA.WEB-DL \uD83C\uDDEE\uD83C\uDDF9\n\uD83D\uDCBE 6.1 GB"),
+    S("[RD+] Torrentio\n1080p", "The.Show.S02E04.1080p.WEB-DL-NTb\n\uD83D\uDCBE 1.9 GB"),
+    S("[RD download] Torrentio\n1080p", "The.Show.S02E03.1080p.WEB-DL-GRP\n\uD83D\uDCBE 2 GB"),
+    S("[RD+] Torrentio\n1080p", "The.Show.S02E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb\n\uD83D\uDCBE 2.4 GB"),
+    S("[RD+] Torrentio\n4k HDR", "The.Show.S02E03.2160p.WEB-DL.DDP5.1.HDR.H.265-NTb\n\uD83D\uDCBE 8 GB"),
+    S("[RD+] Torrentio\n720p", "The.Show.S02E03.720p.WEB-DL-NTb\n\uD83D\uDCBE 0.9 GB"),
+    S("[RD+] Torrentio\n1080p", "The.Show.S01-S05.COMPLETE.1080p.WEB-DL\n\uD83D\uDCBE 120 GB"),
     { name: "Torrentio", title: "The.Show.S02E03.1080p", infoHash: "abc" }
   ];
-  const r4k = Core.rank(list, { maxRes: 2160, lang: "en", season: 2, episode: 3 });
-  const titles = r4k.map((x) => x.s.title.split("\n")[0]);
-  assert.strictEqual(titles[0], "The.Show.S02E03.2160p.WEB-DL.DDP5.1.HDR.H.265-NTb", "4K HDR10 English wins on a 4K TV");
-  assert.strictEqual(titles[1], "The.Show.S02E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb");
-  const bad = r4k.filter((x) => x.r.reject).map((x) => x.r.reject);
-  assert.ok(bad.includes("file is a different episode"));
-  assert.ok(bad.some((b) => /no direct link/.test(b)));
-  assert.ok(r4k.findIndex((x) => /ITA/.test(x.s.title)) > r4k.findIndex((x) => /DV\./.test(x.s.title)), "foreign below Dolby Vision-only");
-  assert.ok(r4k.findIndex((x) => /REMUX/.test(x.s.title)) > 1, "TrueHD remux is not picked");
-
-  const r1080 = Core.rank(list, { maxRes: 1080, lang: "en", season: 2, episode: 3 });
-  assert.strictEqual(r1080[0].s.title.split("\n")[0], "The.Show.S02E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb", "1080p TV picks 1080p");
-
-  const pick = Core.autoPick(r4k, 3);
+  const r = Core.rank(list, { maxRes: 1080, lang: "en", season: 2, episode: 3 });
+  const first = (x) => x.s.title.split("\n")[0];
+  assert.strictEqual(first(r[0]), "The.Show.S02E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb", "plain 1080p wins");
+  assert.ok(r[0].r.reasons.includes("2.4 GB"), "size shown: " + r[0].r.reasons);
+  assert.strictEqual(r.filter((x) => x.r.reject).length, 1, "only the link-less source is ruled out");
+  assert.ok(r.findIndex((x) => /S02E04/.test(x.s.title)) > r.findIndex((x) => /720p/.test(x.s.title)), "other-episode file sits low but stays playable");
+  assert.ok(r.findIndex((x) => /COMPLETE/.test(x.s.title)) < 3, "multi-season pack is not punished");
+  assert.ok(r.findIndex((x) => /ITA/.test(x.s.title)) > r.findIndex((x) => /S02E04/.test(x.s.title)), "foreign at the bottom");
+  const r4 = Core.rank(list, { maxRes: 2160, lang: "en", season: 2, episode: 3 });
+  assert.ok(/2160p/.test(first(r4[0])), "4K setting picks 4K");
+  const pick = Core.autoPick(r, 3);
   assert.strictEqual(pick.length, 3);
-  assert.ok(pick.every((x) => !x.r.reject && x.r.cache !== "uncached"), "auto-play skips rejects and uncached when others exist");
-
-  const anyLang = Core.rank(list, { maxRes: 2160, lang: "any", season: 2, episode: 3 });
-  assert.ok(anyLang.findIndex((x) => /ITA/.test(x.s.title)) < 3, "language off: ITA 4K back near the top");
+  assert.ok(pick.every((x) => !x.r.reject && x.r.cache !== "uncached"));
+  assert.strictEqual(Core.sizeOf({ behaviorHints: { videoSize: 3221225472 } }), 3);
 });
 
 t("next episode keeps the same release", () => {
@@ -146,9 +141,26 @@ t("cache markers", () => {
   await store.setSettings({ orsay: { streamAddons: ["https://torrentio.strem.fun/rd=KEY/manifest.json"], relayMode: "worker", relayUrl: "http://relay.example.workers.dev", key: "k1" } });
   let cfg = await basic.getConfig();
   assert.deepStrictEqual(cfg.streamAddons, ["https://torrentio.strem.fun/rd=KEY/manifest.json"]);
-  cfg = await basic.setConfig({ streamAddons: "stremio://comet.example/abc/manifest.json\nhttps://torrentio.strem.fun/rd=KEY/manifest.json\nhttps://torrentio.strem.fun/rd=KEY\nnot-a-link", maxRes: 1080, lang: "en" });
+  assert.strictEqual(cfg.maxRes, 1080, "1080p by default");
+  assert.ok(cfg.extras.every((x) => !x.available), "no debrid key yet: extra scrapers unavailable");
+  cfg = await basic.setConfig({ streamAddons: "stremio://comet.example/abc/manifest.json\nhttps://torrentio.strem.fun/rd=KEY/manifest.json\nhttps://torrentio.strem.fun/rd=KEY\nnot-a-link", lang: "en" });
   assert.deepStrictEqual(cfg.streamAddons, ["https://comet.example/abc/manifest.json", "https://torrentio.strem.fun/rd=KEY/manifest.json"]);
-  assert.strictEqual(cfg.maxRes, 1080);
+
+  // Extra scrapers from the Torrentio debrid key.
+  const KEY = "ABCDEFGHIJKLMNOP1234567890QRSTUV";
+  const d = basic.debridFrom([`https://torrentio.strem.fun/sort=qualitysize|qualityfilter=4k|realdebrid=${KEY}/manifest.json`]);
+  assert.deepStrictEqual([d.service, d.key], ["realdebrid", KEY]);
+  cfg = await basic.setConfig({ streamAddons: [`https://torrentio.strem.fun/sort=qualitysize|realdebrid=${KEY}/manifest.json`] });
+  const tdb = cfg.extras.find((x) => x.id === "torrentsdb"), comet = cfg.extras.find((x) => x.id === "comet");
+  assert.strictEqual(tdb.url, `https://torrentsdb.com/sort=qualitysize|realdebrid=${KEY}/manifest.json`, "TorrentsDB keeps the Torrentio options");
+  const seg = /comet\.elfhosted\.com\/([^/]+)\/manifest\.json$/.exec(comet.url)[1];
+  assert.ok(!/[/+]/.test(seg), "Comet config fits in one path segment");
+  assert.deepStrictEqual(JSON.parse(Buffer.from(seg, "base64").toString()), { debridService: "realdebrid", debridApiKey: KEY, cachedOnly: true });
+  for (let i = 0; i < 200; i++) { const k = require("node:crypto").randomBytes(24).toString("base64").replace(/[^A-Za-z0-9]/g, ""); assert.ok(!/[/+]/.test(basic.cometConfig({ service: "torbox", key: k }))); }
+  assert.strictEqual(basic.debridFrom(["https://other.example/abc/manifest.json"]), null);
+  cfg = await basic.setConfig({ scrapers: { comet: false } });
+  assert.deepStrictEqual(cfg.extras.map((x) => x.on), [true, false], "Comet can be turned off");
+  cfg = await basic.setConfig({ scrapers: { comet: true }, streamAddons: ["stremio://comet.example/abc/manifest.json", "https://torrentio.strem.fun/rd=KEY/manifest.json"], maxRes: 1080 });
   n++; console.log("ok config");
 
   const out = fs.mkdtempSync(path.join(os.tmpdir(), "nbwgt-"));
@@ -157,7 +169,7 @@ t("cache markers", () => {
   for (const f of ["config.xml", "index.html", "app.js", "core.js", "style.css", "icon.png", "config.js"]) assert.ok(zip.files[f], `${f} in the WGT`);
   const conf = await zip.files["config.js"].async("string");
   const CFG = new Function(conf + "; return CFG;")();
-  assert.strictEqual(CFG.streamAddons.length, 2);
+  assert.strictEqual(CFG.streamAddons.length, 2, "no debrid key in these links, so no extra scrapers");
   assert.strictEqual(CFG.maxRes, 1080);
   assert.strictEqual(CFG.relay, "https://relay.example.workers.dev", "Worker relay used over https as a fallback");
   assert.strictEqual(CFG.relayKey, "k1");

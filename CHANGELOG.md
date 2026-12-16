@@ -1,3 +1,14 @@
+## 1.13.0
+
+Nuvio Basic 1.1, from Maggie's first week with it:
+
+- **Next episode plays by itself.** A countdown card shows for the last 20 seconds, then the next episode starts. It also works when the TV never reports that the file ended (common on Samsung), and if the best source for the next episode can't be picked, it plays the next one with a link instead of giving up.
+- **Simpler source picking.** It just takes a 1080p English source that's ready to play. Files that might be another episode, multi-season packs and other edge cases now only move down the list instead of being thrown out. 4K is a setting if you want it.
+- **File sizes everywhere:** in the source list, while starting, and on the player.
+- **More scrapers.** TorrentsDB and Comet are added automatically from the debrid key in your Torrentio link (toggles under Nuvio Basic in Samsung setup).
+- **No waiting on a slow scraper.** Once one scraper answers, the others get 5 more seconds, then playback starts with what's there.
+- Fixed "Buffering…" staying on screen after buffering finished.
+
 ## 1.12.0
 
 - **Nuvio Basic for Samsung TVs (2018 and newer).** A second, simpler Nuvio you can install instead of Nuvio Legacy, or next to it. On the Samsung setup screen, **Which Nuvio** offers Nuvio Legacy, Nuvio Basic or Both. Nuvio Basic is built for "it just plays the right thing":

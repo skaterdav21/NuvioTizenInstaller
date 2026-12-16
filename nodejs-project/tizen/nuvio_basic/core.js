@@ -66,8 +66,12 @@ var Core = (function () {
       else out.push({ s: +m[5], e: +m[6], to: +m[6] });
     }
     if (!out.length) {
-      var p = /\bS(\d{1,2})\b(?![ ._-]?E\d)|\bSeason[ ._]?(\d{1,2})\b/i.exec(t);
-      if (p) out.push({ s: +(p[1] || p[2]), e: null, to: null });
+      var r = /\bS(?:eason)?[ ._]?(\d{1,2})[ ._]*(?:-|to)[ ._]*S?(?:eason)?[ ._]?(\d{1,2})\b/i.exec(t);
+      if (r) out.push({ s: +r[1], sTo: +r[2], e: null, to: null });
+      else {
+        var p = /\bS(\d{1,2})\b(?![ ._-]?E\d)|\bSeason[ ._]?(\d{1,2})\b/i.exec(t);
+        if (p) out.push({ s: +(p[1] || p[2]), e: null, to: null });
+      }
     }
     return out;
   }
@@ -79,6 +83,7 @@ var Core = (function () {
     if (!tags.length) return null;
     for (i = 0; i < tags.length; i++) {
       var g = tags[i];
+      if (g.sTo) { if (season >= g.s && season <= g.sTo) return true; anyOther = true; continue; }
       if (g.s !== season) { anyOther = true; continue; }
       if (g.e === null) return true;
       if (episode >= g.e && episode <= g.to) return true;
@@ -107,64 +112,53 @@ var Core = (function () {
     return '';
   }
 
+  function sizeOf(s) {
+    var b = s.behaviorHints && s.behaviorHints.videoSize;
+    if (b && b > 0) return b / 1073741824;
+    return sizeGb(text(s));
+  }
+
   /*
-   * opts: { maxRes: 2160|1080, lang: 'en'|'any', season, episode, prev: stream played last (for next
-   * episode), addonIndex }. Returns { score, reasons[], reject: string|null, res, lang, cache }.
+   * Kept simple on purpose: a 1080p (or the chosen quality), English, ready-to-play source.
+   * opts: { maxRes: 1080|2160, lang: 'en'|'any', season, episode, prev, addonIndex }.
+   * Only a missing link rejects a source; everything else just moves it down the list.
    */
   function rate(s, opts) {
     opts = opts || {};
     var t = text(s), sc = 0, why = [], reject = null;
-    var res = resolution(t), lang = language(t), cache = cacheState(s), gb = sizeGb(t);
-    var maxRes = opts.maxRes || 1080;
+    var res = resolution(t), lang = language(t), cache = cacheState(s), gb = sizeOf(s);
+    var target = opts.maxRes >= 2160 ? 2160 : 1080;
 
-    if (!s.url) reject = 'no direct link (set up debrid in the addon)';
-    if (opts.season != null) {
-      var ep = matchesEpisode(t, opts.season, opts.episode);
-      if (ep === false) reject = 'file is a different episode';
-      else if (ep === true) { sc += 15; }
-    }
+    if (!s.url) reject = 'no direct link (needs debrid)';
 
-    if (res === 2160) { if (maxRes >= 2160) { sc += 60; why.push('4K'); } else { sc -= 120; why.push('4K (too much for this TV)'); } }
-    else if (res === 1080) { sc += 50; why.push('1080p'); }
-    else if (res === 720) { sc += 25; why.push('720p'); }
-    else if (res === 480) { sc -= 20; why.push('SD'); }
+    if (res === target) sc += 100;
+    else if (res === 1080) sc += 80;
+    else if (res === 720) sc += 60;
+    else if (res === 0) sc += 40;
+    else if (res === 2160) sc += 30;
+    else sc += 20;
+    if (res) why.push(res === 2160 ? '4K' : res + 'p');
+    if (gb) why.push(gb >= 10 ? Math.round(gb) + ' GB' : (Math.round(gb * 10) / 10) + ' GB');
+
+    if (opts.season != null && matchesEpisode(t, opts.season, opts.episode) === false) { sc -= 200; why.push('may be another episode'); }
 
     if (opts.lang !== 'any') {
-      if (lang === 'foreign') { sc -= 400; why.push('not English'); }
-      else if (lang === 'multi') { sc += 5; why.push('multi-audio, English track picked'); }
-      else if (lang === 'en') { sc += 20; why.push('English'); }
+      if (lang === 'foreign') { sc -= 300; why.push('not English'); }
+      else if (lang === 'en') sc += 10;
     }
+    if (/\b(DV|DoVi|Dolby[ .]?Vision)\b/i.test(t) && !/\bHDR(10\+?)?\b/i.test(t)) sc -= 60;
+    if (/\b(cam|camrip|hdcam|telesync|hdts)\b/i.test(t)) { sc -= 300; why.push('cam'); }
 
-    /* Samsung can't show Dolby Vision; DV-only files come out purple and green. */
-    var dv = /\b(DV|DoVi|Dolby[ .]?Vision)\b/i.test(t), hdr = /\bHDR(10\+?)?\b/i.test(t);
-    if (dv && !hdr) { sc -= 160; why.push('Dolby Vision only'); }
-    else if (dv) { sc -= 15; }
-    if (hdr && maxRes < 2160) sc -= 40;
-    /* Samsung TVs since 2018 have no DTS decoder, and TrueHD isn't passed through by apps. */
-    if (/\bTrueHD\b/i.test(t)) { sc -= 70; why.push('TrueHD audio'); }
-    else if (/\bDTS(-?HD|-?X|-?MA|-?ES)?\b/i.test(t)) { sc -= 70; why.push('DTS audio'); }
-    if (/\bremux\b/i.test(t)) { sc -= 35; why.push('remux (huge)'); }
-    if (/\b(cam|camrip|hdcam|ts|telesync|hdts|tc)\b/i.test(t) && !/\bdts\b/i.test(t)) { sc -= 300; why.push('cam'); }
-    if (/\b(AV1)\b/i.test(t)) { sc -= 80; why.push('AV1'); }
-    if (/\b(web-?dl|webrip|amzn|nf|dsnp|hmax|atvp)\b/i.test(t)) sc += 8;
-
-    if (cache === 'cached') { sc += 40; why.push('ready'); }
-    else if (cache === 'uncached') { sc -= 250; why.push('not downloaded yet'); }
-
-    if (gb) {
-      if (gb > (res === 2160 ? 45 : 18)) sc -= 30;
-      if (opts.season == null && gb < 0.35) sc -= 25;
-    }
+    if (cache === 'cached') sc += 20;
+    else if (cache === 'uncached') { sc -= 150; why.push('not downloaded yet'); }
 
     if (opts.prev) {
       var bg = s.behaviorHints && s.behaviorHints.bingeGroup;
       var pbg = opts.prev.behaviorHints && opts.prev.behaviorHints.bingeGroup;
-      if (bg && pbg && bg === pbg) { sc += 120; why.push('same release as last episode'); }
+      if (bg && pbg && bg === pbg) { sc += 50; why.push('same release as last episode'); }
       else {
-        var pt = text(opts.prev);
-        var g1 = releaseGroup(t), g2 = releaseGroup(pt);
-        if (g1 && g1 === g2) sc += 30;
-        if (res && res === resolution(pt)) sc += 15;
+        var g1 = releaseGroup(t), g2 = releaseGroup(text(opts.prev));
+        if (g1 && g1 === g2) sc += 20;
       }
     }
     sc -= (opts.addonIndex || 0) * 2;
@@ -260,7 +254,7 @@ var Core = (function () {
   }
 
   return {
-    text: text, language: language, resolution: resolution, sizeGb: sizeGb, episodeTags: episodeTags,
+    text: text, language: language, resolution: resolution, sizeGb: sizeGb, sizeOf: sizeOf, episodeTags: episodeTags,
     matchesEpisode: matchesEpisode, cacheState: cacheState, releaseGroup: releaseGroup, rate: rate, rank: rank,
     autoPick: autoPick, episodes: episodes, nextEpisode: nextEpisode, parseVideoId: parseVideoId,
     pickAudioTrack: pickAudioTrack, trackLanguage: trackLanguage, flags: flags

@@ -34,7 +34,7 @@ var Store = {
   set: function (k, v) { try { localStorage.setItem('nb.' + k, JSON.stringify(v)); } catch (e) {} },
   prefs: function () {
     var p = Store.get('prefs', {});
-    return { maxRes: p.maxRes || CFG.maxRes || 2160, lang: p.lang || CFG.lang || 'en', autoNext: p.autoNext !== undefined ? p.autoNext : CFG.autoNext !== false };
+    return { maxRes: p.maxRes || CFG.maxRes || 1080, lang: p.lang || CFG.lang || 'en', autoNext: p.autoNext !== undefined ? p.autoNext : CFG.autoNext !== false };
   },
   setPref: function (k, v) { var p = Store.get('prefs', {}); p[k] = v; Store.set('prefs', p); },
   cw: function () { return Store.get('cw', []); },
@@ -423,17 +423,21 @@ var Streams = {
     var type = meta.type === 'series' ? 'series' : 'movie', id = video ? video.id : meta.id, key = type + '/' + id;
     var hit = Streams.cache[key];
     if (hit && now() - hit.t < 10 * 60000) { cb(Streams.rank(hit.list, video, opt), hit.info); return; }
-    var addons = CFG.streamAddons, pending = addons.length, all = [], info = { errors: [], raw: 0, total: 0 };
+    var addons = CFG.streamAddons, pending = addons.length, all = [], info = { errors: [], raw: 0, total: 0 }, finished = false, grace = null;
+    /* Don't let one slow or down scraper hold everything up: once any results are in, wait 5 more
+       seconds for the rest, then go with what's there. */
+    var finish = function () { if (finished) return; finished = true; clearTimeout(grace); Streams.done(key, all, info, video, cb, opt); };
     if (!pending) { cb([], { errors: ['No stream addons. Add your addon links in TV Setup on your phone, then run setup again.'], raw: 0, total: 0 }); return; }
     for (var i = 0; i < addons.length; i++) (function (idx, base) {
       Net.json(trimAddon(base) + '/stream/' + type + '/' + id + '.json', function (j) {
         var s = j.streams || [];
         info.raw += s.length;
         for (var k = 0; k < s.length; k++) { s[k]._addon = idx; s[k]._host = hostOf(base); all.push(s[k]); }
-        if (--pending === 0) Streams.done(key, all, info, video, cb, opt);
+        if (--pending === 0) finish();
+        else if (s.length && !grace) grace = setTimeout(finish, 5000);
       }, function (err) {
         info.errors.push(hostOf(base) + ': ' + err);
-        if (--pending === 0) Streams.done(key, all, info, video, cb, opt);
+        if (--pending === 0) finish();
       }, 20000);
     })(i, addons[i]);
   },
@@ -450,7 +454,15 @@ var Streams = {
     var name = String(s.name || '').replace(/\s*\n\s*/g, ' '), title = String(s.title || s.description || '').split('\n');
     return { name: name, file: (s.behaviorHints && s.behaviorHints.filename) || title[0] || '' };
   },
-  quality: function (r) { return r.res === 2160 ? '4K' : r.res ? r.res + 'p' : '—'; }
+  quality: function (r) { return r.res === 2160 ? '4K' : r.res ? r.res + 'p' : '—'; },
+  size: function (r) { return r.gb ? (r.gb >= 10 ? Math.round(r.gb) : Math.round(r.gb * 10) / 10) + ' GB' : ''; },
+  /* "1080p · 2.1 GB · Torrentio" */
+  summary: function (x) {
+    var bits = [Streams.quality(x.r)], sz = Streams.size(x.r), n = String(x.s.name || '').split('\n')[0].replace(/\[[^\]]*\]\s*/g, '');
+    if (sz) bits.push(sz);
+    if (n) bits.push(n);
+    return bits.join('  ·  ');
+  }
 };
 
 /* ---------------------------------------------------------------- source picker */
@@ -474,10 +486,16 @@ var Sources = {
     var h = '', first = Math.max(0, Sources.f - 3), i;
     for (i = first; i < Sources.list.length && i < first + 8; i++) {
       var x = Sources.list[i], l = Streams.label(x.s);
-      h += '<div class="src' + (i === Sources.f ? ' focus' : '') + (i === 0 && !x.r.reject ? ' best' : '') + (x.r.reject ? ' bad' : '') + '"><div class="q">' + Streams.quality(x.r) + '</div>' +
-        '<div class="n">' + esc(l.name) + '</div><div class="f">' + esc(l.file) + '</div><div class="w">' + esc(x.r.reject || x.r.reasons.join(' · ')) + '</div></div>';
+      h += '<div class="src' + (i === Sources.f ? ' focus' : '') + (i === 0 && !x.r.reject ? ' best' : '') + (x.r.reject ? ' bad' : '') + '"><div class="q">' + Streams.quality(x.r) + '<small>' + Streams.size(x.r) + '</small></div>' +
+        '<div class="n">' + esc(l.name) + '</div><div class="f">' + esc(l.file) + '</div><div class="w">' + esc(x.r.reject || Sources.why(x.r)) + '</div></div>';
     }
     $('srcList').innerHTML = h;
+  },
+  why: function (r) {
+    var out = [];
+    for (var i = 0; i < r.reasons.length; i++) if (!/^(\d+p|4K|[\d.]+ GB)$/.test(r.reasons[i])) out.push(r.reasons[i]);
+    if (r.cache === 'cached') out.unshift('ready');
+    return out.join(' · ');
   },
   key: function (k) {
     if (k === KEY.UP && Sources.f > 0) Sources.f--;
@@ -568,7 +586,7 @@ var Play = {
     var seq = Play.seq = (Play.seq || 0) + 1;
     Streams.fetch(meta, video, function (ranked, info) {
       if (seq !== Play.seq) return;
-      var chain = Core.autoPick(ranked, 3);
+      var chain = Play.pickAny(ranked);
       if (!chain.length) {
         UI.loading(false);
         var why = info.errors.length ? info.errors.join('\n') : ranked.length ? ranked.length + ' sources, none playable here (' + (ranked[0].r.reject || 'filtered') + ')' : 'The addons found nothing for this one.';
@@ -577,6 +595,12 @@ var Play = {
       }
       Play.begin(meta, video, chain, { resume: opt && opt.resume !== false });
     }, { prev: video ? Store.lastStream(meta.id) : null });
+  },
+  /* Best three; if the picker rules everything out, still play whatever has a link. */
+  pickAny: function (ranked) {
+    var chain = Core.autoPick(ranked, 3);
+    for (var i = 0; i < ranked.length && chain.length < 3; i++) if (ranked[i].s.url && chain.indexOf(ranked[i]) < 0) chain.push(ranked[i]);
+    return chain;
   },
   begin: function (meta, video, chain, opt) {
     Play.meta = meta; Play.video = video; Play.chain = chain; Play.ci = 0;
@@ -595,9 +619,8 @@ var Play = {
     Play.pos = Play.resumeAt; Play.dur = 0; Play.firstTime = false; Play.paused = false; Play.ending = false; Play.seekTarget = -1; Play.reseeked = false;
     Play.audio = []; Play.text = []; Play.aIdx = -1; Play.tIdx = -1; $('subs').innerHTML = '';
     $('paused').className = 'hidden';
-    var l = Streams.label(x.s);
-    $('osdSrc').innerHTML = esc(Streams.quality(x.r) + '  ·  ' + l.name + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
-    UI.loading((Play.resumeAt ? 'Resuming at ' + fmt(Play.resumeAt) : 'Starting') + '\n' + Streams.quality(x.r) + '  ·  ' + x.r.reasons.slice(0, 3).join(' · '));
+    $('osdSrc').innerHTML = esc(Streams.summary(x) + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
+    UI.loading((Play.resumeAt ? 'Resuming at ' + fmt(Play.resumeAt) : 'Starting') + '\n' + Streams.summary(x));
     Play.startedAt = now();
     clearTimeout(Play.watchdog);
     /* Nothing playing after 35 seconds: treat it as a failure and move on. */
@@ -649,10 +672,22 @@ var Play = {
     Play.paintBar();
     var left = Play.dur - ms;
     if (Play.video && Play.dur > 300000 && left < 120000 && !Play.prefetched) Play.prefetchNext();
-    if (Play.video && Play.dur > 300000 && left < 25000 && left > 0 && !Play.upNext && !Play.upHidden && Store.prefs().autoNext) Play.showUpNext(false);
+    Play.lastTick = now();
+    /* Card with a countdown for the last 20 seconds, then straight into the next episode. */
+    if (Play.video && Play.dur > 120000 && left < 20000 && left > 0 && !Play.upHidden && Store.prefs().autoNext && Core.nextEpisode(Play.meta, Play.video.season, Play.video.episode)) {
+      if (!Play.upNext) Play.showUpNext(false);
+      var c = Math.max(1, Math.ceil(left / 1000));
+      if (c !== Play.upCount) { Play.upCount = c; Play.paintUpNext(); }
+    }
+  },
+  /* Some files never send "ended" on Samsung: if time stops moving right at the end, call it ended. */
+  endCheck: function () {
+    if (!Play.active || !Play.firstTime || Play.paused || Play.ending || !Play.dur || Play.seekTarget >= 0) return;
+    if (Play.pos >= Play.dur - 4000 && now() - (Play.lastTick || 0) > 3000) Play.onEnded();
   },
   onBuffering: function (on) {
     clearTimeout(Play.bufT);
+    if (!on && Play.chain[Play.ci]) $('osdSrc').innerHTML = esc(Streams.summary(Play.chain[Play.ci]) + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
     if (on && Play.firstTime) {
       $('osdSrc').innerHTML = esc('Buffering…');
       Play.bufT = setTimeout(function () { UI.toast('Still buffering. Press Blue to try another source.', 6000); }, 25000);
@@ -685,7 +720,10 @@ var Play = {
     Play.ending = true;
     Play.pos = Play.dur || Play.pos;
     Play.save(true);
-    if (Play.video && Store.prefs().autoNext && Core.nextEpisode(Play.meta, Play.video.season, Play.video.episode)) { Play.showUpNext(true); return; }
+    if (Play.video && Store.prefs().autoNext && !Play.upHidden && Core.nextEpisode(Play.meta, Play.video.season, Play.video.episode)) {
+      if (Play.upNext) { Play.playNext(); return; }
+      Play.showUpNext(true); return;
+    }
     Play.close();
   },
   /* Saves progress for the episode and Continue Watching. Finished episodes advance the entry. */
@@ -716,7 +754,7 @@ var Play = {
   showUpNext: function (atEnd) {
     var n = Core.nextEpisode(Play.meta, Play.video.season, Play.video.episode);
     if (!n) return;
-    Play.upNext = n; Play.upCount = atEnd ? 10 : 0;
+    Play.upNext = n; Play.upCount = atEnd ? 5 : Math.max(1, Math.ceil((Play.dur - Play.pos) / 1000));
     Play.paintUpNext();
     clearInterval(Play.upTimer);
     if (atEnd) Play.upTimer = setInterval(function () {
@@ -740,7 +778,7 @@ var Play = {
     var seq = Play.seq = (Play.seq || 0) + 1;
     Streams.fetch(meta, n, function (ranked) {
       if (seq !== Play.seq) return;
-      var chain = Core.autoPick(ranked, 3);
+      var chain = Play.pickAny(ranked);
       if (!chain.length) { Play.close(); UI.toast('No source found for ' + epLabel(n.season, n.episode) + '.', 6000); return; }
       Play.begin(meta, n, chain, { resume: false });
     }, { prev: prev });
@@ -1000,6 +1038,7 @@ var App = {
       else { Play.B.restore(); }
     });
     UI.clock(); setInterval(UI.clock, 15000);
+    setInterval(Play.endCheck, 1000);
     UI.show('home');
     Home.load();
   }

@@ -642,10 +642,11 @@ function basicPanel() {
     <label class="field" style="padding:12px 16px 0"><span>Stream addon links, one per line. Use the same debrid-configured links as in Nuvio (Torrentio, Comet, TorBox, MediaFusion…).</span>
       <textarea class="field-ta" id="nb-addons" autocapitalize="off" spellcheck="false" placeholder="https://torrentio.strem.fun/…/manifest.json">${esc(b.streamAddons.join("\n"))}</textarea></label>
     <div class="opt" style="padding-bottom:0"><span class="d">Torrentio: open torrentio.strem.fun/configure, add your debrid key, then copy the link from <b>Copy link</b>. ${b.streamAddons.length ? `${b.streamAddons.length} saved.` : "None saved yet."}</span></div>
-    ${radio("nb-res", "2160", String(b.maxRes), "Up to 4K", "For 4K TVs. 1080p is picked when it's the better file.", b.maxRes >= 2160)}
-    ${radio("nb-res", "1080", String(b.maxRes), "Up to 1080p", "Smaller files. Better on slow Wi-Fi or a 1080p TV.", b.maxRes < 2160)}
+    ${b.extras?.length ? `<div class="opt" style="padding-bottom:0"><span class="t">More scrapers</span></div>` + b.extras.map((x) => toggle(`nb-x-${x.id}`, x.on, x.name, x.available ? `${x.note}. Uses the debrid key from your Torrentio link.` : "Needs a Torrentio link with a debrid key above.")).join("") : ""}
+    ${radio("nb-res", "1080", String(b.maxRes), "1080p", "Picks a 1080p source. Best for most TVs and Wi-Fi.", true)}
+    ${radio("nb-res", "2160", String(b.maxRes), "4K", "Picks 4K when there is one, 1080p otherwise. Big files.", false)}
     ${toggle("nb-lang", b.lang !== "any", "English first", "Foreign-language releases go to the bottom of the list, and multi-language files play in English.")}
-    ${toggle("nb-next", b.autoNext, "Play the next episode automatically", "A 10 second countdown when an episode ends, using the same release as the last one.")}
+    ${toggle("nb-next", b.autoNext, "Play the next episode automatically", "A countdown in the last 20 seconds, then the next episode starts by itself.")}
   </div>`;
 }
 function basicCollect() {
@@ -654,7 +655,8 @@ function basicCollect() {
     streamAddons: $("nb-addons").value.split(/\s+/).filter(Boolean),
     maxRes: Number(document.querySelector('input[name="nb-res"]:checked')?.value || 2160),
     lang: document.querySelector('input[name="nb-lang"]')?.checked === false ? "any" : "en",
-    autoNext: document.querySelector('input[name="nb-next"]')?.checked !== false
+    autoNext: document.querySelector('input[name="nb-next"]')?.checked !== false,
+    scrapers: Object.fromEntries((state.basicCfg?.extras || []).map((x) => [x.id, document.querySelector(`input[name="nb-x-${x.id}"]`)?.checked !== false]))
   };
 }
 

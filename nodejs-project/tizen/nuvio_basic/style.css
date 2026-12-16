@@ -100,7 +100,8 @@ body.playing.h5 #h5video { display: block; }
 #srcList { position: absolute; left: 96px; top: 260px; width: 1728px; }
 .src { position: relative; height: 92px; margin-bottom: 10px; border-radius: 10px; background: rgba(255,255,255,0.051); overflow: hidden; }
 .src.focus { background: #fff; color: #000; }
-.src .q { position: absolute; left: 24px; top: 0; width: 140px; line-height: 92px; font-size: 32px; font-weight: 800; }
+.src .q { position: absolute; left: 24px; top: 12px; width: 140px; font-size: 30px; font-weight: 800; line-height: 36px; }
+.src .q small { display: block; font-size: 22px; font-weight: 600; opacity: .8; }
 .src .n { position: absolute; left: 180px; top: 12px; right: 560px; font-size: 24px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .src .f { position: absolute; left: 180px; top: 50px; right: 560px; font-size: 20px; opacity: .7; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .src .w { position: absolute; right: 24px; top: 0; width: 520px; line-height: 92px; font-size: 20px; text-align: right; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; opacity: .85; }

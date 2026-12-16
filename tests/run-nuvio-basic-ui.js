@@ -40,8 +40,10 @@ function routes(u) {
     tio("1080p", "Test.Show.S01E02.1080p.WEB-DL.DDP5.1.H.264-NTb", "s1e2_ntb", "tio|1080p|NTb"),
     tio("1080p", "Test.Show.S01E02.1080p.AMZN.WEB-DL-FLUX", "s1e2_flux", "tio|1080p|FLUX")
   ] };
+  if (u === "/stream/series/tt1:1:3.json") return { streams: [tio("1080p", "Test.Show.S01E03.1080p.AMZN.WEB-DL-FLUX", "s1e3_flux", "tio|1080p|FLUX")] };
   if (u === "/stream/movie/tt9.json") return { streams: [tio("1080p", "Test.Movie.2024.1080p.WEB-DL-GRP", "movie", "")] };
   if (/^\/stream\//.test(u)) return { streams: [] };
+  if (/^\/slow\/stream\//.test(u)) return "SLOW";
   return null;
 }
 
@@ -52,6 +54,7 @@ function serve(appDir) {
       hits.push(u);
       res.setHeader("Access-Control-Allow-Origin", "*");
       const j = routes(u);
+      if (j === "SLOW") { setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ streams: [] })); }, 15000); return; }
       if (j) { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(j)); }
       let file = null;
       if (u.startsWith("/v/") || u.startsWith("/img/")) file = path.join(MEDIA, u);
@@ -84,7 +87,7 @@ function serve(appDir) {
   const store = require(path.join(root, "src/core/store")); store.init(dataDir);
   const basic = require(path.join(root, "src/platforms/nuvio-basic")); basic.init({ store, userDataDir: dataDir });
   const cat = (name, type) => ({ name, addon: base, type, id: "top" });
-  const built = await basic.build({ streamAddons: [`${base}/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 2160 }, dataDir);
+  const built = await basic.build({ streamAddons: [`${base}/manifest.json`, `${base}/slow/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 2160 }, dataDir);
   const zip = await JSZip.loadAsync(fs.readFileSync(built.path));
   for (const f of Object.keys(zip.files)) fs.writeFileSync(path.join(appDir, f), await zip.files[f].async("nodebuffer"));
 
@@ -118,11 +121,17 @@ function serve(appDir) {
   await key("up"); await key("up");
 
   // Play: dead link first in rank, must fall back to the FLUX release, never the ITA or wrong-episode file.
+  const t0 = Date.now();
   await key("ok", 300);
   await shot("05-finding-source");
   const p1 = await waitFor(async () => { const p = await playing(); return p.first && p.src ? p : null; });
   assert.ok(/s1e1_flux/.test(p1.src), "fell back to the working English S1E1: " + p1.src);
   assert.ok(hits.includes("/v/dead.mp4"), "tried the top-ranked link first");
+  const waited = Date.now() - t0;
+  assert.ok(waited < 12000, "didn't wait for the 15 s scraper: " + waited + " ms");
+  console.log("ok started in", waited, "ms with one scraper hanging");
+  const osdSrc = await page.evaluate(() => document.getElementById("osdSrc").textContent);
+  assert.ok(/1080p {2}· {2}2\.1 GB {2}· {2}Torrentio/.test(osdSrc), "size shown on the player: " + osdSrc);
   assert.ok(!hits.includes("/v/ita.mp4") && !hits.includes("/v/wrong.mp4"), "never touched the Italian or wrong-episode file");
   console.log("ok S1E1 plays FLUX after the dead NTb link; ITA and wrong-episode untouched");
   await key("ok", 400); // pause shows OSD
@@ -138,17 +147,31 @@ function serve(appDir) {
   assert.ok(/s1e2_flux/.test(p2.src), "next episode stayed on the FLUX release: " + p2.src);
   assert.strictEqual(p2.video, "tt1:1:2");
   console.log("ok next episode S1E2 from the same release");
+
+  // A 130 s episode whose "ended" event never comes: the countdown card shows in the last 20 s and
+  // S1E3 starts on its own, with no key press.
+  await page.evaluate(() => { const v = document.getElementById("h5video"); v.src = v.currentSrc.replace("s1e2_flux", "s1e2_long"); v.play(); });
+  await page.waitForFunction(() => document.getElementById("h5video").duration > 100);
+  await page.evaluate(() => { const v = document.getElementById("h5video"); Play.dur = v.duration * 1000; v.onended = null; v.currentTime = v.duration - 14; });
+  await waitFor(async () => (await playing()).upnext, 8000);
+  await page.waitForTimeout(1200);
+  const card = await page.evaluate(() => document.getElementById("upnext").textContent);
+  assert.ok(/^\d+Next episodeS1 E3/.test(card), "countdown card: " + card);
+  await shot("07b-up-next-countdown");
+  const p3 = await waitFor(async () => { const p = await playing(); return p.first && /s1e3/.test(p.src) ? p : null; }, 30000);
+  assert.strictEqual(p3.video, "tt1:1:3");
+  console.log("ok S1E3 started by itself after the countdown, without an ended event");
   await page.waitForTimeout(1500);
 
   // Back out mid-episode: Continue Watching should show S1 E2 with progress.
   await key("back", 600);
   await shot("08-detail-after");
   const resume = await page.evaluate(() => document.querySelector("#dBtns .btn").textContent);
-  assert.ok(/S1 E2/.test(resume), "detail now offers S1 E2: " + resume);
+  assert.ok(/S1 E3/.test(resume), "detail now offers S1 E3: " + resume);
   await key("back", 800);
   await shot("09-home-continue");
   const cw = await page.evaluate(() => document.querySelector("#homeRowsr0 .rt").textContent + " | " + document.querySelector("#homeRowsc0_0 .badge").textContent);
-  assert.ok(/Continue Watching \| S1 E2/.test(cw), cw);
+  assert.ok(/Continue Watching \| S1 E3/.test(cw), cw);
   console.log("ok Continue Watching:", cw);
 
   // Source list for an episode (Blue on an episode).
@@ -156,8 +179,9 @@ function serve(appDir) {
   await key("down"); await key("down", 400);
   await key("blue", 1200);
   await shot("10-sources");
-  const firstSrc = await page.evaluate(() => [document.querySelector(".src .f").textContent, document.querySelectorAll(".src.bad").length]);
-  console.log("ok sources:", firstSrc[0], "|", firstSrc[1], "marked unplayable");
+  const firstSrc = await page.evaluate(() => [document.querySelector(".src .q").textContent, document.querySelector(".src .f").textContent]);
+  assert.ok(/1080p2\.1 GB/.test(firstSrc[0]), "size in the source list: " + firstSrc[0]);
+  console.log("ok sources:", firstSrc.join(" | "));
   await key("back"); await key("back"); await key("back", 600);
 
   // Search and settings from the top bar.

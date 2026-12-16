@@ -143,7 +143,7 @@ async function run({ ip, choices }, job) {
       platform: "samsung", action: "install",
       options: { app: "basic", ip, mode: "simple", samsungCert: { auto: true }, basicConfig }
     });
-    if (second?.ok) steps.basic.done(`Installed with ${basicConfig.streamAddons.length} addon${basicConfig.streamAddons.length === 1 ? "" : "s"}`);
+    if (second?.ok) steps.basic.done("Installed");
     else steps.basic.fail(second?.error || "Nuvio Basic install failed");
   }
 
