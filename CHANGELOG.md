@@ -1,3 +1,15 @@
+## 1.12.0
+
+- **Nuvio Basic for Samsung TVs (2018 and newer).** A second, simpler Nuvio you can install instead of Nuvio Legacy, or next to it. On the Samsung setup screen, **Which Nuvio** offers Nuvio Legacy, Nuvio Basic or Both. Nuvio Basic is built for "it just plays the right thing":
+  - **Always the episode you picked.** Every lookup uses the exact episode, and any source whose file names a different episode is thrown out, so autoplay can't jump to the wrong show or episode.
+  - **English first.** Foreign-only releases (by tag or flag) go to the bottom, and multi-language files switch to the English audio track by themselves.
+  - **Skips files Samsung TVs can't play right:** Dolby Vision-only (purple/green picture), DTS and TrueHD audio (no sound), AV1, cams, and debrid files that aren't downloaded yet.
+  - **Moves on by itself.** If a source fails or won't start within 35 seconds, the next good one plays. If one drops mid-episode, another picks up at the same spot.
+  - **Next episode from the same release** (same quality and group as the one you were watching), with a 10 second countdown at the end, or **OK** on the card during the credits.
+  - Netflix-style home rows with Continue Watching, seasons and episodes with watched progress, search with an on-screen keyboard, a source list with the reason for each pick, and Settings for 4K/1080p, language and autoplay. Remote: arrows skip (presses add up into one seek), **Yellow** audio, **Green** subtitles, **Blue** another source, **Red** next episode.
+  - No Nuvio account: it uses your addon links (filled in from the Older Samsung list if you set one there) and keeps Continue Watching on the TV. Nuvio Legacy is still the one to pick for account sync.
+- Samsung's "one press away" guide now names the app you chose.
+
 ## 1.11.0
 
 - **Rename a TV (Android TV, Google TV, Shield, onn, Fire TV).** On a saved TV's page, **Rename** sets the name that Cast, Google Home, Bluetooth and your router show. Type a name or tap a room to fill in something like "Bedroom onn". By default TV Setup restarts the TV afterward so Cast and Bluetooth switch to the new name right away (about a minute). Turn that off and they switch at the next restart.

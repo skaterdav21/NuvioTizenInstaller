@@ -1,0 +1,176 @@
+// Runs the built Nuvio Basic in headless Chrome at 1920x1080 against a mock addon, presses remote keys,
+// and checks what plays: the right episode, English over Italian, fallback when a link is dead, and the
+// next episode from the same release. Screenshots go to argv[2]. Needs Playwright and test videos
+// (NB_MEDIA dir with v/*.mp4 and img/*), so it runs locally, not in CI.
+"use strict";
+const assert = require("node:assert");
+const fs = require("node:fs");
+const http = require("node:http");
+const os = require("node:os");
+const path = require("node:path");
+const { chromium } = require("/opt/npm-tools/node_modules/playwright");
+const root = path.join(__dirname, "..", "nodejs-project");
+const JSZip = require(path.join(root, "node_modules/jszip"));
+const MEDIA = process.env.NB_MEDIA || "/home/claude/nbmock";
+const OUT = process.argv[2] || "/tmp/nbshots";
+fs.mkdirSync(OUT, { recursive: true });
+
+const hits = [];
+let base = "";
+const img = (f) => `${base}/img/${f}`;
+const tio = (q, t, file, bg, extra = {}) => ({ name: `[RD+] Torrentio\n${q}`, title: `${t}\n💾 2.1 GB ⚙️ ThePirateBay`, url: `${base}/v/${file}.mp4`, behaviorHints: bg ? { bingeGroup: bg } : {}, ...extra });
+
+function routes(u) {
+  if (u === "/catalog/movie/top.json") return { metas: [{ id: "tt9", type: "movie", name: "Test Movie", poster: img("p0.jpg"), background: img("bg2.jpg"), description: "A movie for testing.", releaseInfo: "2024", imdbRating: "7.1" }]
+    .concat([1, 2, 3, 4, 5, 6, 7, 8, 9].map((i) => ({ id: "tt9" + i, type: "movie", name: "Movie " + i, poster: img(`p${i}.jpg`), background: img("bg2.jpg"), description: "Filler." }))) };
+  if (u === "/catalog/series/top.json") return { metas: [{ id: "tt1", type: "series", name: "Test Show", poster: img("p10.jpg"), background: img("bg0.jpg"), description: "A show about picking the right file.", releaseInfo: "2023-", imdbRating: "8.4", genres: ["Drama", "Mystery"] },
+    { id: "tt2", type: "series", name: "Other Show", poster: img("p11.jpg"), background: img("bg1.jpg"), description: "Another one." }] };
+  if (/^\/catalog\/(movie|series)\/top\/search=/.test(u)) return { metas: /series/.test(u) ? [{ id: "tt1", type: "series", name: "Test Show", poster: img("p10.jpg") }] : [{ id: "tt9", type: "movie", name: "Test Movie", poster: img("p0.jpg") }] };
+  if (u === "/meta/series/tt1.json") return { meta: { id: "tt1", type: "series", name: "Test Show", poster: img("p10.jpg"), background: img("bg0.jpg"), description: "A show about picking the right file. Nuvio Legacy kept grabbing the wrong episode and the Italian release.", releaseInfo: "2023-", imdbRating: "8.4", runtime: "52 min", genres: ["Drama", "Mystery"],
+    videos: [1, 2, 3].map((e) => ({ id: `tt1:1:${e}`, season: 1, episode: e, name: ["The Wrong File", "Same Release", "Finale"][e - 1], overview: "Episode overview text that runs a couple of lines so the layout can be checked properly on a big screen.", thumbnail: img(`t${e - 1}.jpg`), released: "2023-01-0" + e + "T00:00:00.000Z" }))
+      .concat([{ id: "tt1:2:1", season: 2, episode: 1, name: "Next Season", thumbnail: img("t3.jpg"), released: "2024-01-01T00:00:00.000Z" }, { id: "tt1:0:1", season: 0, episode: 1, name: "Special", released: "2023-06-01T00:00:00.000Z" }]) } };
+  if (u === "/meta/movie/tt9.json") return { meta: { id: "tt9", type: "movie", name: "Test Movie", poster: img("p0.jpg"), background: img("bg2.jpg"), description: "A movie for testing.", releaseInfo: "2024", runtime: "1h 50m" } };
+  if (u === "/stream/series/tt1:1:1.json") return { streams: [
+    tio("4k", "Test.Show.S01E01.2160p.ITA.WEB-DL 🇮🇹", "ita", "tio|4k|ITA"),
+    tio("1080p", "Test.Show.S01E02.1080p.WEB-DL-NTb", "wrong", "tio|1080p|NTb"),
+    tio("1080p", "Test.Show.S01E01.1080p.WEB-DL.DDP5.1.H.264-NTb", "dead", "tio|1080p|NTb"),
+    tio("1080p", "Test.Show.S01E01.1080p.AMZN.WEB-DL-FLUX", "s1e1_flux", "tio|1080p|FLUX")
+  ] };
+  if (u === "/stream/series/tt1:1:2.json") return { streams: [
+    tio("1080p", "Test.Show.S01E02.1080p.WEB-DL.DDP5.1.H.264-NTb", "s1e2_ntb", "tio|1080p|NTb"),
+    tio("1080p", "Test.Show.S01E02.1080p.AMZN.WEB-DL-FLUX", "s1e2_flux", "tio|1080p|FLUX")
+  ] };
+  if (u === "/stream/movie/tt9.json") return { streams: [tio("1080p", "Test.Movie.2024.1080p.WEB-DL-GRP", "movie", "")] };
+  if (/^\/stream\//.test(u)) return { streams: [] };
+  return null;
+}
+
+function serve(appDir) {
+  return new Promise((resolve) => {
+    const s = http.createServer((req, res) => {
+      const u = decodeURIComponent(req.url.split("?")[0]);
+      hits.push(u);
+      res.setHeader("Access-Control-Allow-Origin", "*");
+      const j = routes(u);
+      if (j) { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(j)); }
+      let file = null;
+      if (u.startsWith("/v/") || u.startsWith("/img/")) file = path.join(MEDIA, u);
+      else if (u.startsWith("/app/")) file = path.join(appDir, u.slice(5));
+      if (file && fs.existsSync(file)) {
+        const data = fs.readFileSync(file);
+        const type = { ".mp4": "video/mp4", ".jpg": "image/jpeg", ".png": "image/png", ".js": "text/javascript", ".css": "text/css", ".html": "text/html" }[path.extname(file)] || "application/octet-stream";
+        const m = /bytes=(\d+)-(\d*)/.exec(req.headers.range || "");
+        if (m) {
+          const a = +m[1], b = m[2] ? +m[2] : data.length - 1;
+          res.writeHead(206, { "Content-Type": type, "Content-Range": `bytes ${a}-${b}/${data.length}`, "Accept-Ranges": "bytes", "Content-Length": b - a + 1 });
+          return res.end(data.subarray(a, b + 1));
+        }
+        res.writeHead(200, { "Content-Type": type, "Content-Length": data.length, "Accept-Ranges": "bytes" });
+        return res.end(data);
+      }
+      res.writeHead(404); res.end();
+    });
+    s.listen(0, "127.0.0.1", () => resolve(s));
+  });
+}
+
+(async () => {
+  const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "nbapp-"));
+  const server = await serve(appDir);
+  base = `http://127.0.0.1:${server.address().port}`;
+
+  // Build the real WGT with this mock as the only addon, and unpack it to serve.
+  const dataDir = fs.mkdtempSync(path.join(os.tmpdir(), "nbui-"));
+  const store = require(path.join(root, "src/core/store")); store.init(dataDir);
+  const basic = require(path.join(root, "src/platforms/nuvio-basic")); basic.init({ store, userDataDir: dataDir });
+  const cat = (name, type) => ({ name, addon: base, type, id: "top" });
+  const built = await basic.build({ streamAddons: [`${base}/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 2160 }, dataDir);
+  const zip = await JSZip.loadAsync(fs.readFileSync(built.path));
+  for (const f of Object.keys(zip.files)) fs.writeFileSync(path.join(appDir, f), await zip.files[f].async("nodebuffer"));
+
+  const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
+  const errors = [];
+  page.on("pageerror", (e) => errors.push(String(e)));
+  page.on("console", (m) => { if (m.type() === "error" && !/404|Failed to load resource/.test(m.text())) errors.push(m.text()); });
+  const K = { left: 37, up: 38, right: 39, down: 40, ok: 13, back: 10009, blue: 406, red: 403 };
+  const key = async (k, wait = 250) => { await page.evaluate((c) => document.dispatchEvent(new KeyboardEvent("keydown", { keyCode: c, bubbles: true })), K[k] || k); await page.waitForTimeout(wait); };
+  const shot = (n) => page.screenshot({ path: path.join(OUT, n + ".png") });
+  const playing = () => page.evaluate(() => ({ active: Play.active, src: document.getElementById("h5video").currentSrc || "", first: Play.firstTime, video: Play.video && Play.video.id, upnext: !!Play.upNext }));
+  const waitFor = async (fn, ms = 20000) => { const t = Date.now(); while (Date.now() - t < ms) { const r = await fn(); if (r) return r; await page.waitForTimeout(200); } throw new Error("timed out waiting"); };
+
+  await page.goto(`${base}/app/index.html`);
+  await page.waitForSelector("#homeRowsc0_0.focus");
+  await page.waitForTimeout(800);
+  await shot("01-home");
+
+  // Series row, open Test Show.
+  await key("down"); await page.waitForTimeout(500);
+  await shot("02-home-series-row");
+  await key("ok", 1200);
+  await shot("03-detail");
+  const btn = await page.evaluate(() => document.querySelector("#dBtns .btn.focus").textContent);
+  assert.ok(/Play S1 E1/.test(btn), "detail offers S1 E1: " + btn);
+
+  // Episode list view.
+  await key("down"); await key("down", 500);
+  await shot("04-detail-episodes");
+  await key("up"); await key("up");
+
+  // Play: dead link first in rank, must fall back to the FLUX release, never the ITA or wrong-episode file.
+  await key("ok", 300);
+  await shot("05-finding-source");
+  const p1 = await waitFor(async () => { const p = await playing(); return p.first && p.src ? p : null; });
+  assert.ok(/s1e1_flux/.test(p1.src), "fell back to the working English S1E1: " + p1.src);
+  assert.ok(hits.includes("/v/dead.mp4"), "tried the top-ranked link first");
+  assert.ok(!hits.includes("/v/ita.mp4") && !hits.includes("/v/wrong.mp4"), "never touched the Italian or wrong-episode file");
+  console.log("ok S1E1 plays FLUX after the dead NTb link; ITA and wrong-episode untouched");
+  await key("ok", 400); // pause shows OSD
+  await shot("06-player-paused-osd");
+  await key("ok", 300);
+
+  // Let it end: up next countdown, then OK plays S1E2 from the same release (FLUX), not NTb.
+  await waitFor(async () => (await playing()).upnext, 20000);
+  await page.waitForTimeout(400);
+  await shot("07-up-next");
+  await key("ok", 300);
+  const p2 = await waitFor(async () => { const p = await playing(); return p.first && /s1e2/.test(p.src) ? p : null; });
+  assert.ok(/s1e2_flux/.test(p2.src), "next episode stayed on the FLUX release: " + p2.src);
+  assert.strictEqual(p2.video, "tt1:1:2");
+  console.log("ok next episode S1E2 from the same release");
+  await page.waitForTimeout(1500);
+
+  // Back out mid-episode: Continue Watching should show S1 E2 with progress.
+  await key("back", 600);
+  await shot("08-detail-after");
+  const resume = await page.evaluate(() => document.querySelector("#dBtns .btn").textContent);
+  assert.ok(/S1 E2/.test(resume), "detail now offers S1 E2: " + resume);
+  await key("back", 800);
+  await shot("09-home-continue");
+  const cw = await page.evaluate(() => document.querySelector("#homeRowsr0 .rt").textContent + " | " + document.querySelector("#homeRowsc0_0 .badge").textContent);
+  assert.ok(/Continue Watching \| S1 E2/.test(cw), cw);
+  console.log("ok Continue Watching:", cw);
+
+  // Source list for an episode (Blue on an episode).
+  await key("ok", 1200);
+  await key("down"); await key("down", 400);
+  await key("blue", 1200);
+  await shot("10-sources");
+  const firstSrc = await page.evaluate(() => [document.querySelector(".src .f").textContent, document.querySelectorAll(".src.bad").length]);
+  console.log("ok sources:", firstSrc[0], "|", firstSrc[1], "marked unplayable");
+  await key("back"); await key("back"); await key("back", 600);
+
+  // Search and settings from the top bar.
+  await key("up"); await key("up"); await key("up", 300);
+  await key("right"); await key("ok", 400);
+  for (const k of [84, 69, 83]) await key(k, 120);
+  await page.waitForTimeout(1500);
+  await shot("11-search");
+  await key("up"); await key("up"); await key("up"); await key("up", 300);
+  await key("right"); await key("ok", 500);
+  await shot("12-settings");
+
+  assert.deepStrictEqual(errors, [], "no script errors: " + errors.join("\n"));
+  console.log(`\nNuvio Basic UI: all checks passed, screenshots in ${OUT}`);
+  await browser.close(); server.close();
+})().catch((e) => { console.error(e); process.exit(1); });

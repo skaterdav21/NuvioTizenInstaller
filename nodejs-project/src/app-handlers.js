@@ -13,6 +13,7 @@ const samsung = require("./platforms/samsung");
 const yearInfo = require("./platforms/samsung-year");
 const debloat = require("./platforms/debloat");
 const orsay = require("./platforms/orsay");
+const nuvioBasic = require("./platforms/nuvio-basic");
 const looks = require("./platforms/looks");
 const lgRoot = require("./platforms/lg-root");
 
@@ -44,6 +45,7 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   samsung.init(handlers);
   jobs.setBroadcaster(broadcast);
   orsay.init({ broadcast, store });
+  nuvioBasic.init({ store, userDataDir });
 
   const startJob = (title, steps, worker) => {
     const job = jobs.createJob(title, steps);
@@ -166,6 +168,8 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   handlers.set("lg:extendAll", async () => lg.extendAll());
 
   // Older Samsung (Orsay, 2011-2014): Nuvio Lite + Plex through User App Sync, and the TV's HTTPS relay.
+  handlers.set("basic:config", async () => nuvioBasic.getConfig());
+  handlers.set("basic:setConfig", async (_event, patch) => nuvioBasic.setConfig(patch || {}));
   handlers.set("orsay:config", async () => orsay.getConfig());
   handlers.set("orsay:setConfig", async (_event, patch) => orsay.setConfig(patch || {}));
   handlers.set("orsay:setPlexZip", async (_event, zipPath) => {

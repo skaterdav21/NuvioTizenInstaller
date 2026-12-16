@@ -60,6 +60,8 @@ jobs:
           sed -n '/<script>/,/<\/script>/p' nodejs-project/ui/index.html | sed '1d;$d' > /tmp/ui.js
           node --check /tmp/ui.js
           node --check nodejs-project/orsay/nuvio_lite/app.js
+          node --check nodejs-project/tizen/nuvio_basic/app.js
+          node --check nodejs-project/tizen/nuvio_basic/core.js
           node --input-type=module --check < orsay/relay-worker.js
 
       - name: Tests (mock Android TV, LG TV, ADB)
@@ -75,6 +77,7 @@ jobs:
           node tests/test-orsay.js
           node tests/test-looks.js
           node tests/test-lg-root.js
+          node tests/test-nuvio-basic.js
 
       - name: Prepare signing key
         env:

@@ -4,7 +4,7 @@ Phone app that sets up TVs and streaming boxes from Android: installs the best N
 
 | Device | Nuvio | Home screen | Ads & tracking |
 |---|---|---|---|
-| Samsung (Tizen 4+) | Nuvio Legacy native TPK, signed for the TV | n/a | Settings checklist |
+| Samsung (Tizen 4+) | Nuvio Legacy native TPK and/or Nuvio Basic WGT, signed for the TV | n/a | Settings checklist |
 | LG (webOS, Developer Mode) | Nuvio Legacy IPK | TV Home (generated per TV) | Settings checklist, Dev Mode kept alive |
 | NVIDIA Shield, Sony, onn, other Android/Google TV | Official or Legacy lite | Horizon Home or CleanYourTV launcher | Tested per-model lists + guards, optional NextDNS |
 | Fire TV | Official or Legacy lite | Locked by Amazon | Tested per-model lists + guards |
@@ -20,6 +20,7 @@ Phone app that sets up TVs and streaming boxes from Android: installs the best N
   - `ui/index.html` the interface.
 - `base/` the Android shell APK (WebView + nodejs-mobile). CI renames it, swaps in `nodejs-project/` and signs it.
 - `nodejs-project/orsay/nuvio_lite/` Nuvio Lite, the ES5 Orsay widget. `src/platforms/orsay.js` builds it, serves User App Sync and relays HTTPS for the TV.
+- `nodejs-project/tizen/nuvio_basic/` Nuvio Basic, the ES5 Tizen web app (AVPlay). `core.js` ranks sources and picks the next episode; `src/platforms/nuvio-basic.js` builds the WGT with the user's addons. `tests/run-nuvio-basic-ui.js` drives it in headless Chrome against a mock addon (local only: needs Playwright and test videos).
 - `orsay/` Orsay Relay (Cloudflare Worker, always-on relay) and Orsay Bridge (PC fallback for the port-80 sync).
 - `tests/` mock Android TV (real ADB framing and RSA auth), mock LG TV (SSH/SFTP), end-to-end tests.
 
