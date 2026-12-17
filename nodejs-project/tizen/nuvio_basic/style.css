@@ -119,7 +119,7 @@ body.playing.h5 #h5video { display: block; }
 #setInfo { left: 96px; top: 760px; bottom: auto; line-height: 38px; width: 1500px; }
 
 /* player */
-#subs { position: absolute; z-index: 30; left: 160px; right: 160px; bottom: 90px; text-align: center; font-size: 46px; line-height: 60px;
+#subs { position: absolute; z-index: 42; transition: bottom .15s; left: 160px; right: 160px; bottom: 90px; text-align: center; font-size: 46px; line-height: 60px;
   color: #fff; text-shadow: 0 0 6px #000, 2px 2px 3px #000, -2px -2px 3px #000; white-space: pre-line; pointer-events: none; }
 body:not(.playing) #subs { display: none; }
 #osd { position: absolute; z-index: 40; left: 0; top: 0; width: 1920px; height: 1080px; }
@@ -151,3 +151,9 @@ body:not(.playing) #subs { display: none; }
 @keyframes spin { to { transform: rotate(360deg); } }
 #toast { position: absolute; z-index: 70; left: 50%; top: 60px; transform: translateX(-50%); max-width: 1400px; background: rgba(34,34,34,1.0); color: #fff;
   font-size: 28px; padding: 18px 34px; border-radius: 12px; box-shadow: 0 0 0 2px rgba(255,255,255,0.188); text-align: center; }
+#picked { position: absolute; z-index: 46; left: 96px; top: 150px; padding: 22px 30px; border-radius: 14px; background: rgba(12,12,14,0.92);
+  box-shadow: 0 0 0 2px rgba(70,211,105,0.55); max-width: 1100px; }
+#picked b { color: #46d369; font-size: 30px; }
+#picked .l1 { font-size: 30px; font-weight: 700; margin-top: 10px; }
+#picked .l2 { font-size: 22px; color: #bbb; margin-top: 8px; }
+.setfoot { font-size: 22px; color: #999; line-height: 36px; margin-top: 30px; }

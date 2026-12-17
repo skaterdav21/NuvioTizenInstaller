@@ -138,6 +138,8 @@ jobs:
           mkdir -p dist
           cp out/*-aligned-signed.apk dist/NuvioTizenInstaller.apk
           cp out/*-aligned-signed.apk "dist/TVSetup-${{ steps.ver.outputs.version }}.apk"
+          NB=$(grep -oP 'const VERSION = "\K[0-9.]+' nodejs-project/src/platforms/nuvio-basic.js)
+          echo "{\"app\":\"Nuvio Basic\",\"version\":\"$NB\"}" > "dist/nuvio-basic-$NB.json"
           rm -f "$RUNNER_TEMP/signing.jks"
 
       - uses: actions/upload-artifact@v4
@@ -151,4 +153,4 @@ jobs:
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" dist/*.apk --title "TV Setup $TAG" --notes-file CHANGELOG.md --latest
+          gh release create "$TAG" dist/*.apk dist/nuvio-basic-*.json --title "TV Setup $TAG" --notes-file CHANGELOG.md --latest

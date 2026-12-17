@@ -242,7 +242,7 @@ var Core = (function () {
       var info = {};
       try { info = typeof tr.extra_info === 'string' ? JSON.parse(tr.extra_info) : (tr.extra_info || {}); } catch (e) {}
       var l = String(info.language || info.lang || '').toLowerCase();
-      for (var k = 0; k < want.length; k++) if (l === want[k]) return tr.index;
+      if (isEnglish(l)) return tr.index;
     }
     return first;
   }
@@ -253,7 +253,47 @@ var Core = (function () {
     return String(info.language || info.lang || '').toLowerCase();
   }
 
+  /* SRT or WebVTT text to [{s: ms, e: ms, t: text}], sorted. */
+  function parseSubs(raw) {
+    var src = String(raw || '').replace(/^\uFEFF/, '').replace(/\r\n?/g, '\n'), blocks = src.split(/\n{2,}/), out = [], i;
+    var re = /(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})\s*-->\s*(?:(\d+):)?(\d{1,2}):(\d{2})[,.](\d{1,3})/;
+    function ms(h, m, sec, f) { return ((+(h || 0) * 60 + +m) * 60 + +sec) * 1000 + +(f + '00').slice(0, 3); }
+    for (i = 0; i < blocks.length; i++) {
+      var lines = blocks[i].split('\n'), k;
+      for (k = 0; k < lines.length; k++) {
+        var m = re.exec(lines[k]);
+        if (!m) continue;
+        var t = lines.slice(k + 1).join('\n').replace(/<[^>]+>/g, '').replace(/\{\\[^}]*\}/g, '').replace(/^\s+|\s+$/g, '');
+        if (t) out.push({ s: ms(m[1], m[2], m[3], m[4]), e: ms(m[5], m[6], m[7], m[8]), t: t });
+        break;
+      }
+    }
+    out.sort(function (a, b) { return a.s - b.s; });
+    return out;
+  }
+
+  /* Text showing at ms (binary search). */
+  function cueAt(cues, ms) {
+    var lo = 0, hi = cues.length - 1, hit = '';
+    while (lo <= hi) {
+      var mid = (lo + hi) >> 1;
+      if (cues[mid].s <= ms) { lo = mid + 1; } else hi = mid - 1;
+    }
+    for (var i = hi; i >= 0 && i > hi - 4; i--) if (cues[i].s <= ms && ms < cues[i].e) { hit = cues[i].t + (hit ? '\n' + hit : ''); }
+    return hit;
+  }
+
+  function isEnglish(l) { l = String(l || '').toLowerCase(); return l === 'eng' || l === 'en' || l === 'english' || l === 'en-us' || l === 'en-gb'; }
+
+  /* true when version a is newer than b ("1.2.0" vs "1.1.0") */
+  function newer(a, b) {
+    var x = String(a || '').replace(/^v/, '').split('.'), y = String(b || '').replace(/^v/, '').split('.');
+    for (var i = 0; i < 3; i++) { var d = (+x[i] || 0) - (+y[i] || 0); if (d) return d > 0; }
+    return false;
+  }
+
   return {
+    parseSubs: parseSubs, cueAt: cueAt, isEnglish: isEnglish, newer: newer,
     text: text, language: language, resolution: resolution, sizeGb: sizeGb, sizeOf: sizeOf, episodeTags: episodeTags,
     matchesEpisode: matchesEpisode, cacheState: cacheState, releaseGroup: releaseGroup, rate: rate, rank: rank,
     autoPick: autoPick, episodes: episodes, nextEpisode: nextEpisode, parseVideoId: parseVideoId,

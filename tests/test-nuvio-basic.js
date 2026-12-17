@@ -122,6 +122,17 @@ t("audio track", () => {
   assert.strictEqual(Core.pickAudioTrack([], "en"), -1);
 });
 
+t("subtitles and versions", () => {
+  const cues = Core.parseSubs("\uFEFF1\r\n00:00:01,000 --> 00:00:02,500\r\n<i>Hi</i>\r\n\r\n2\r\n01:02:03,040 --> 01:02:04,000\r\nLate line\r\nsecond row\r\n");
+  assert.deepStrictEqual(cues, [{ s: 1000, e: 2500, t: "Hi" }, { s: 3723040, e: 3724000, t: "Late line\nsecond row" }]);
+  assert.strictEqual(Core.cueAt(cues, 1200), "Hi");
+  assert.strictEqual(Core.cueAt(cues, 2600), "");
+  assert.strictEqual(Core.cueAt(cues, 3723500), "Late line\nsecond row");
+  assert.strictEqual(Core.parseSubs("WEBVTT\n\n00:05.000 --> 00:06.250 align:start\nvtt").length, 1);
+  assert.ok(Core.isEnglish("eng") && Core.isEnglish("EN") && !Core.isEnglish("spa"));
+  assert.ok(Core.newer("1.2.0", "1.1.9") && Core.newer("1.10.0", "1.9.0") && !Core.newer("1.2.0", "1.2.0") && !Core.newer("", "1.0.0"));
+});
+
 t("cache markers", () => {
   assert.strictEqual(Core.cacheState({ name: "[RD+] Torrentio\n1080p" }), "cached");
   assert.strictEqual(Core.cacheState({ name: "[RD download] Torrentio" }), "uncached");
@@ -217,6 +228,39 @@ t("cache markers", () => {
   assert.deepStrictEqual(samsung.stepsFor({ app: "both" }).map((s) => s.id), ["connect", "cert", "upload", "install", "basic", "finish"]);
   assert.deepStrictEqual(samsung.stepsFor({}).map((s) => s.id), ["connect", "cert", "upload", "install", "finish"]);
   n++; console.log("ok steps");
+
+  // English subtitles default on, and passed to the TV.
+  assert.strictEqual((await basic.getConfig()).subs, "eng");
+  const b2 = await basic.build({ streamAddons: ["https://x.example/manifest.json"], subs: "off" }, out);
+  const c2 = new Function((await (await JSZip.loadAsync(fs.readFileSync(b2.path))).files["config.js"].async("string")) + "; return CFG;")();
+  assert.strictEqual(c2.subs, "off");
+  assert.strictEqual(c2.version, basic.VERSION);
+  n++; console.log("ok subtitle setting");
+
+  // TV Setup update check against a fake GitHub release.
+  const http = require("node:http");
+  let tag = "v99.0.0";
+  const gh = http.createServer((req, res) => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ tag_name: tag, published_at: "2026-12-17T00:00:00Z",
+    body: "## 99.0.0\n\n- **Big thing.** It does stuff.\n- Small thing.\n\n## 1.0.0\n\n- old", assets: [{ name: "NuvioTizenInstaller.apk", browser_download_url: "http://x/a.apk", size: 1 }, { name: "TVSetup-99.0.0.apk", browser_download_url: "http://x/TVSetup-99.0.0.apk", size: 50000000 }, { name: "nuvio-basic-1.2.0.json" }] })); });
+  await new Promise((r) => gh.listen(0, "127.0.0.1", r));
+  process.env.TVSETUP_UPDATE_URL = `http://127.0.0.1:${gh.address().port}/latest`;
+  const verFile = path.join(root, "VERSION"), madeVer = !fs.existsSync(verFile);
+  if (madeVer) fs.copyFileSync(path.join(root, "..", "VERSION"), verFile);
+  const handlers = new Map();
+  require(path.join(root, "src/app-handlers")).register(handlers, { userDataDir: process.env.NUVIO_DATA_DIR, bundledDir: path.join(root, "bundled"), broadcast() {} });
+  const h = handlers.get("update:check");
+  if (h) {
+    let u = await h(null, { force: true });
+    assert.strictEqual(u.newer, true);
+    assert.strictEqual(u.url, "http://x/TVSetup-99.0.0.apk", "picks the versioned APK");
+    assert.ok(/^- Big thing\. It does stuff\.\n- Small thing\.$/.test(u.notes), "notes are just this version's section: " + JSON.stringify(u.notes));
+    tag = "v0.0.1";
+    u = await h(null, { force: true });
+    assert.strictEqual(u.newer, false, "older release is not an update");
+    n++; console.log("ok TV Setup update check");
+  } else console.log("skip update check: handlers not reachable");
+  if (madeVer) fs.unlinkSync(verFile);
+  gh.close();
 
   console.log(`\nNuvio Basic: ${n} checks passed`);
 })().catch((e) => { console.error(e); process.exit(1); });

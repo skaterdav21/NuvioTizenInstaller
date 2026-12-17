@@ -407,6 +407,7 @@ function viewHome() {
   const devices = state.info?.devices || [];
   const found = state.scan.found.filter((f) => !devices.some((d) => d.ip === f.ip && d.platform === f.platform));
   $("view").innerHTML = `
+    ${updateBanner()}
     <h2>${devices.length ? "Your TVs" : "Let's set up a TV"}</h2>
     <p class="lede">${devices.length ? "Tap a TV to update Nuvio or run setup again." : "Install Nuvio, swap in a clean home screen and strip out ads and tracking. Takes about 5 minutes per TV."}</p>
     <div id="saved">${devices.map(deviceRow).join("")}</div>
@@ -426,7 +427,30 @@ function viewHome() {
     go("connect", { target: { profile: f.profile || (f.platform === "android" ? "androidtv" : f.platform), ip: f.ip, name: f.name || f.model } });
   });
   $("scan-btn").onclick = runScan;
+  bindUpdateBanner();
   setDock("Set up a TV", devices.length ? "Add another one" : "Pick your TV type", () => go("pick"), { pulse: !devices.length });
+}
+
+// ---- TV Setup updates
+function updateBanner() {
+  const u = state.update;
+  if (!u?.newer || state.updateHidden === u.latest) return "";
+  const notes = u.notes.split("\n").filter((l) => /^\s*- /.test(l)).slice(0, 4).map((l) => `<li>${esc(l.replace(/^\s*- /, "").replace(/\. .*/, "."))}</li>`).join("");
+  return `<div class="group" style="margin-bottom:18px"><div class="head"><b>TV Setup ${esc(u.latest)} is ready</b><span class="muted">you have ${esc(u.current)}</span></div>
+    ${notes ? `<ul class="small" style="margin:4px 16px 8px;padding-left:18px">${notes}</ul>` : ""}
+    <div style="padding:6px 16px 4px"><a class="btn primary full" style="text-decoration:none;box-sizing:border-box" href="${esc(u.url)}" id="upd-get">Download update${u.size ? ` (${Math.round(u.size / 1048576)} MB)` : ""}</a></div>
+    <p class="small muted" style="margin:8px 16px 12px">Chrome downloads it. Tap <b>Open</b>, then <b>Update</b>. Your saved TVs and Samsung certificate stay. <a class="link" href="#" id="upd-later">Later</a></p></div>`;
+}
+function bindUpdateBanner() {
+  const later = $("upd-later");
+  if (later) later.onclick = (e) => { e.preventDefault(); state.updateHidden = state.update.latest; render(); };
+}
+async function checkForUpdate(force) {
+  try {
+    state.update = await invoke("update:check", { force });
+    if (state.view === "home") render();
+    return state.update;
+  } catch (e) { if (force) toast(`Couldn't check for updates: ${e.message}`, 5000); return null; }
 }
 
 function prepChip() {
@@ -645,7 +669,8 @@ function basicPanel() {
     ${b.extras?.length ? `<div class="opt" style="padding-bottom:0"><span class="t">More scrapers</span></div>` + b.extras.map((x) => toggle(`nb-x-${x.id}`, x.on, x.name, x.available ? `${x.note}. Uses the debrid key from your Torrentio link.` : "Needs a Torrentio link with a debrid key above.")).join("") : ""}
     ${radio("nb-res", "1080", String(b.maxRes), "1080p", "Picks a 1080p source. Best for most TVs and Wi-Fi.", true)}
     ${radio("nb-res", "2160", String(b.maxRes), "4K", "Picks 4K when there is one, 1080p otherwise. Big files.", false)}
-    ${toggle("nb-lang", b.lang !== "any", "English first", "Foreign-language releases go to the bottom of the list, and multi-language files play in English.")}
+    ${toggle("nb-lang", b.lang !== "any", "English first", "English audio: foreign-language releases go to the bottom, and multi-language files switch to the English track.")}
+    ${toggle("nb-subs", b.subs !== "off", "English subtitles on", "Uses the file's own English subtitles, or finds English ones online. Green on the remote turns them off.")}
     ${toggle("nb-next", b.autoNext, "Play the next episode automatically", "A countdown in the last 20 seconds, then the next episode starts by itself.")}
   </div>`;
 }
@@ -656,6 +681,7 @@ function basicCollect() {
     maxRes: Number(document.querySelector('input[name="nb-res"]:checked')?.value || 2160),
     lang: document.querySelector('input[name="nb-lang"]')?.checked === false ? "any" : "en",
     autoNext: document.querySelector('input[name="nb-next"]')?.checked !== false,
+    subs: document.querySelector('input[name="nb-subs"]')?.checked === false ? "off" : "eng",
     scrapers: Object.fromEntries((state.basicCfg?.extras || []).map((x) => [x.id, document.querySelector(`input[name="nb-x-${x.id}"]`)?.checked !== false]))
   };
 }
@@ -1220,8 +1246,18 @@ async function openSettings() {
     <label class="field"><span>Backup password</span><input type="password" id="cert-pass"></label>
     <div class="row"><button class="btn" id="cert-export">Back up</button><button class="btn" id="cert-import">Restore</button></div>
     <h3>Help</h3><button class="key" id="guide-open"><span class="grow"><span class="title">How to turn on developer mode</span><span class="sub">Samsung, LG, Android TV, Shield, onn, Sony, Fire TV, older Samsung</span></span><span class="chev">›</span></button>
+    <h3>Updates</h3><div class="row"><button class="btn" id="upd-check">Check for updates</button></div><div id="upd-result"></div>
     <h3>About</h3><p class="small muted">TV Setup ${esc(state.info.version)}. Horizon Home from Horizon Home Kit (MIT). Debloat lists and minimal home screen from CleanYourTV (MIT, ${esc(state.info.lists.count)} tested lists). Nuvio Legacy by iqui27. Nuvio by NuvioMedia. <a class="link" href="legacy-installer.html?t=${encodeURIComponent(token)}">Old Samsung installer</a></p>`, () => {});
   const save = async () => { state.info.settings = await invoke("settings:set", { autoPrepare: document.querySelector('[name="set-auto"]').checked, prepareAllPlatforms: document.querySelector('[name="set-all"]').checked }); };
+  $("upd-check").onclick = async () => {
+    $("upd-check").disabled = true; $("upd-check").textContent = "Checking…";
+    const u = await checkForUpdate(true);
+    $("upd-check").disabled = false; $("upd-check").textContent = "Check for updates";
+    if (!u) return;
+    $("upd-result").innerHTML = u.newer
+      ? `<p class="small">TV Setup ${esc(u.latest)} is out (you have ${esc(u.current)}).</p><a class="btn primary full" style="text-decoration:none;box-sizing:border-box" href="${esc(u.url)}">Download update</a><p class="small muted">Chrome downloads it. Tap Open, then Update.</p>`
+      : `<p class="small muted">You have the newest version (${esc(u.current)}).</p>`;
+  };
   document.querySelector('[name="set-auto"]').onchange = save; document.querySelector('[name="set-all"]').onchange = save;
   document.querySelector('[name="set-oled"]').onchange = async (e) => { state.info.settings = await invoke("settings:set", { oledUi: e.target.checked }); document.body.classList.toggle("oled", e.target.checked); };
   $("bk-export").onclick = async () => {
@@ -1266,6 +1302,7 @@ async function refreshInfo() { state.info = await invoke("app:info"); }
   if (state.info?.settings?.autoPrepare) setTimeout(() => prepare(false), 2500);
   if (state.info?.devices?.some((d) => d.platform === "lg")) invoke("lg:extendAll").catch(() => {});
   if (!(state.info?.devices || []).length) setTimeout(runScan, 600);
+  setTimeout(() => checkForUpdate(false), 1500);
 })();
 </script>
 </body>

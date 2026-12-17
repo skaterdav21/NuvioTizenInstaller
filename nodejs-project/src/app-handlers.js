@@ -17,6 +17,13 @@ const nuvioBasic = require("./platforms/nuvio-basic");
 const looks = require("./platforms/looks");
 const lgRoot = require("./platforms/lg-root");
 
+function isNewer(a, b) {
+  const x = String(a || "").split(".").map(Number), y = String(b || "").split(".").map(Number);
+  if (x.some(Number.isNaN) || y.some(Number.isNaN)) return false;
+  for (let i = 0; i < 3; i++) { const d = (x[i] || 0) - (y[i] || 0); if (d) return d > 0; }
+  return false;
+}
+
 const APP_VERSION = (() => {
   try { return fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim(); } catch { return "dev"; }
 })();
@@ -64,6 +71,33 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
     storageBytes: await assets.storageUsed(),
     lists: { count: debloat.lists().lists.length, commit: debloat.lists().commit, source: debloat.lists().source }
   }));
+
+  // ---- TV Setup update check: the newest GitHub release, downloaded through Chrome (same signing
+  // key, so Android installs it over this one and keeps saved TVs and the Samsung certificate).
+  let updateCache = null;
+  handlers.set("update:check", async (_event, opts = {}) => {
+    if (!opts.force && updateCache && Date.now() - updateCache.at < 6 * 3600 * 1000) return updateCache.result;
+    const url = process.env.TVSETUP_UPDATE_URL || "https://api.github.com/repos/skaterdav21/NuvioTizenInstaller/releases/latest";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 15000);
+    try {
+      const res = await fetch(url, { headers: { Accept: "application/vnd.github+json", "User-Agent": "TVSetup" }, signal: ctrl.signal });
+      if (!res.ok) throw new Error(`GitHub answered ${res.status}`);
+      const rel = await res.json();
+      const latest = String(rel.tag_name || "").replace(/^v/, "");
+      const apk = (rel.assets || []).find((a) => /^TVSetup-.*\.apk$/.test(a.name)) || (rel.assets || []).find((a) => /\.apk$/.test(a.name));
+      const body = String(rel.body || "");
+      const section = body.split(/\n(?=## )/)[0].replace(/^## [^\n]*\n+/, "").replace(/\*\*/g, "").trim();
+      const result = {
+        current: APP_VERSION, latest, newer: isNewer(latest, APP_VERSION) && Boolean(apk),
+        url: apk ? apk.browser_download_url : "", size: apk ? apk.size : 0,
+        notes: section.length > 1600 ? `${section.slice(0, 1600).replace(/\s+\S*$/, "")}…` : section,
+        publishedAt: rel.published_at || ""
+      };
+      updateCache = { at: Date.now(), result };
+      return result;
+    } finally { clearTimeout(timer); }
+  });
 
   handlers.set("settings:set", async (_event, patch) => store.setSettings(patch || {}));
 

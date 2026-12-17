@@ -7,6 +7,8 @@
 var CFG = window.CFG || {};
 CFG.streamAddons = CFG.streamAddons || [];
 CFG.metaAddon = CFG.metaAddon || 'https://v3-cinemeta.strem.io';
+CFG.subsAddon = CFG.subsAddon === undefined ? 'https://opensubtitles-v3.strem.io' : CFG.subsAddon;
+CFG.updateUrl = CFG.updateUrl || 'https://api.github.com/repos/skaterdav21/NuvioTizenInstaller/releases/latest';
 CFG.catalogs = CFG.catalogs || [
   { name: 'Popular Movies', addon: CFG.metaAddon, type: 'movie', id: 'top' },
   { name: 'Popular Series', addon: CFG.metaAddon, type: 'series', id: 'top' }
@@ -81,6 +83,16 @@ var Net = {
       } else fail(x.status ? 'HTTP ' + x.status : 'no connection', x.status);
     };
     try { x.open('GET', url, true); x.send(null); } catch (e) { done = true; clearTimeout(t); fail('blocked', 0); }
+  },
+  text: function (url, ok, fail, ms) {
+    var x = new XMLHttpRequest(), done = false;
+    var t = setTimeout(function () { if (done) return; done = true; try { x.abort(); } catch (e) {} fail('timed out'); }, ms || 15000);
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4 || done) return;
+      done = true; clearTimeout(t);
+      if (x.status >= 200 && x.status < 300) ok(x.responseText); else fail('HTTP ' + x.status);
+    };
+    try { x.open('GET', url, true); x.send(null); } catch (e) { done = true; clearTimeout(t); fail('blocked'); }
   },
   /* Direct first. If the TV can't reach a host at all (old certificate store, blocked DNS), go through
      the optional relay TV Setup configured (the Orsay Relay Worker speaks the same /proxy route). */
@@ -507,7 +519,7 @@ var Sources = {
       var chain = [x];
       for (var i = Sources.f + 1; i < Sources.list.length && chain.length < 3; i++) if (!Sources.list[i].r.reject) chain.push(Sources.list[i]);
       App.pop();
-      Play.begin(Sources.meta, Sources.video, chain, { resume: true });
+      Play.begin(Sources.meta, Sources.video, chain, { resume: true, manual: true, found: Play.countPlayable(Sources.list) });
       return;
     }
     Sources.paint();
@@ -573,9 +585,64 @@ var H5 = {
   restore: function () {}
 };
 
+/* ---------------------------------------------------------------- online subtitles */
+/* English subtitles from the OpenSubtitles addon when the file has none built in. Drawn by us, in sync
+   with the player clock, so they work the same on every TV. */
+var Subs = {
+  cues: [], on: false, seq: 0,
+  find: function (meta, video, cb) {
+    if (!CFG.subsAddon) { cb([]); return; }
+    var type = meta.type === 'series' ? 'series' : 'movie', id = video ? video.id : meta.id;
+    Net.json(trimAddon(CFG.subsAddon) + '/subtitles/' + type + '/' + id + '.json', function (j) {
+      var out = [], l = j.subtitles || [];
+      for (var i = 0; i < l.length && out.length < 4; i++) if (l[i].url && Core.isEnglish(l[i].lang)) out.push(l[i]);
+      cb(out);
+    }, function () { cb([]); }, 12000);
+  },
+  load: function (url, ok, fail) {
+    var seq = ++Subs.seq;
+    Subs.cues = []; Subs.on = true;
+    Net.text(url, function (txt) {
+      if (seq !== Subs.seq) return;
+      Subs.cues = Core.parseSubs(txt);
+      if (Subs.cues.length) ok(); else fail('empty');
+    }, function (e) { if (seq === Subs.seq) fail(e); }, 15000);
+  },
+  clear: function () { Subs.seq++; Subs.cues = []; Subs.on = false; },
+  show: function (ms) {
+    if (!Subs.on) return;
+    var t = Subs.cues.length ? Core.cueAt(Subs.cues, ms) : '';
+    if (t !== Subs.last) { Subs.last = t; $('subs').innerHTML = esc(t); }
+  }
+};
+
+/* ---------------------------------------------------------------- update notice */
+/* TV Setup's GitHub release carries a nuvio-basic-<version>.json file. When it's newer than this app,
+   say so once and keep a line in Settings. Installing is done from the phone (TV apps can't
+   reinstall themselves on Samsung). */
+var Update = {
+  latest: '',
+  check: function () {
+    Net.xhr(CFG.updateUrl, 15000, function (j) {
+      var a = (j && j.assets) || [];
+      for (var i = 0; i < a.length; i++) {
+        var m = /^nuvio-basic-(\d+\.\d+\.\d+)\.json$/.exec(a[i].name || '');
+        if (m && Core.newer(m[1], CFG.version)) {
+          Update.latest = m[1];
+          if (Store.get('updSeen', '') !== m[1]) {
+            Store.set('updSeen', m[1]);
+            UI.toast('Nuvio Basic ' + m[1] + ' is ready. To install it, open TV Setup on the phone and run Samsung setup for this TV.', 12000);
+          }
+          if (App.top() === 'settings') Settings.open();
+        }
+      }
+    }, function () {});
+  }
+};
+
 /* ---------------------------------------------------------------- playback */
 var Play = {
-  B: null, active: false, meta: null, video: null, chain: [], ci: 0, pos: 0, dur: 0, startedAt: 0, firstTime: false,
+  B: null, active: false, sub: { k: 'off' }, online: null, found: 0, manual: false, meta: null, video: null, chain: [], ci: 0, pos: 0, dur: 0, startedAt: 0, firstTime: false,
   paused: false, resumeAt: 0, osdT: null, saveT: 0, watchdog: null, bufT: null, seekTarget: -1, seekT: null, seekStep: 0,
   audio: [], text: [], aIdx: -1, tIdx: -1, upNext: null, upHidden: false, reseeked: false, upCount: 0, upTimer: null, prefetched: false, ending: false,
 
@@ -593,9 +660,10 @@ var Play = {
         UI.toast('No source to play. ' + why, 7000);
         return;
       }
-      Play.begin(meta, video, chain, { resume: opt && opt.resume !== false });
+      Play.begin(meta, video, chain, { resume: opt && opt.resume !== false, found: Play.countPlayable(ranked) });
     }, { prev: video ? Store.lastStream(meta.id) : null });
   },
+  countPlayable: function (ranked) { var n = 0; for (var i = 0; i < ranked.length; i++) if (ranked[i].s.url) n++; return n; },
   /* Best three; if the picker rules everything out, still play whatever has a link. */
   pickAny: function (ranked) {
     var chain = Core.autoPick(ranked, 3);
@@ -604,20 +672,29 @@ var Play = {
   },
   begin: function (meta, video, chain, opt) {
     Play.meta = meta; Play.video = video; Play.chain = chain; Play.ci = 0;
+    Play.found = (opt && opt.found) || 0; Play.manual = !!(opt && opt.manual);
+    Play.online = null; Subs.clear();
+    var sseq = Play.subSeq = (Play.subSeq || 0) + 1;
+    Subs.find(meta, video, function (list) {
+      if (sseq !== Play.subSeq) return;
+      Play.online = list;
+      if (Play.tracksReady) Play.autoSubs();
+    });
     var p = Store.progress(video ? video.id : meta.id);
     Play.resumeAt = opt && opt.resume !== false && p && p.pos > 30000 && p.dur && p.pos < p.dur * 0.92 ? p.pos : 0;
     Play.active = true;
     document.body.className = 'playing' + (AV.has() ? '' : ' h5');
     $('osdTitle').innerHTML = esc(meta.name);
     $('osdSub').innerHTML = video ? esc(epLabel(video.season, video.episode) + '  ' + (video.name || '')) : '';
-    Play.hideUpNext(); Play.prefetched = false; Play.upHidden = false;
+    Play.hideUpNext(); Play.prefetched = false; Play.upHidden = false; Play.subTouched = false;
     Play.openCurrent();
   },
   openCurrent: function () {
     var x = Play.chain[Play.ci];
     Play.B = AV.has() ? AV : H5;
     Play.pos = Play.resumeAt; Play.dur = 0; Play.firstTime = false; Play.paused = false; Play.ending = false; Play.seekTarget = -1; Play.reseeked = false;
-    Play.audio = []; Play.text = []; Play.aIdx = -1; Play.tIdx = -1; $('subs').innerHTML = '';
+    Play.audio = []; Play.text = []; Play.aIdx = -1; Play.tIdx = -1; $('subs').innerHTML = ''; Subs.last = '';
+    Play.sub = { k: 'off' }; Play.tracksReady = false; Subs.on = false; $('picked').className = 'hidden';
     $('paused').className = 'hidden';
     $('osdSrc').innerHTML = esc(Streams.summary(x) + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
     UI.loading((Play.resumeAt ? 'Resuming at ' + fmt(Play.resumeAt) : 'Starting') + '\n' + Streams.summary(x));
@@ -636,7 +713,7 @@ var Play = {
       buffering: function (on) { Play.onBuffering(on); },
       ended: function () { Play.onEnded(); },
       error: function (e) { Play.fail(e); },
-      subtitle: function (text) { $('subs').innerHTML = esc(String(text || '').replace(/<[^>]+>/g, '')); }
+      subtitle: function (text) { if (Play.sub.k === 't') $('subs').innerHTML = esc(String(text || '').replace(/<[^>]+>/g, '')); }
     };
     try { Play.B.open(x.s.url, handlers); } catch (e) { Play.fail('open: ' + e); }
   },
@@ -649,15 +726,43 @@ var Play = {
     var want = Core.pickAudioTrack(tracks, Store.prefs().lang);
     for (i = 0; i < Play.audio.length; i++) if (Play.audio[i].index === want) Play.aIdx = i;
     if (Play.audio.length > 1 && want >= 0) Play.B.selectTrack('AUDIO', want);
-    var subs = Store.get('subs', 'off');
-    Play.tIdx = -1;
-    if (subs !== 'off') for (i = 0; i < Play.text.length; i++) if (Core.trackLanguage(Play.text[i]) === subs) { Play.tIdx = i; break; }
-    if (Play.tIdx >= 0) { Play.B.selectTrack('TEXT', Play.text[Play.tIdx].index); Play.B.subsOff(false); } else Play.B.subsOff(true);
+    Play.B.subsOff(true);
+    Play.tracksReady = true;
+    Play.autoSubs();
+  },
+  /* English subtitles on by default: the file's own English track first, else online English. */
+  autoSubs: function () {
+    if (!Play.active || Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' || Play.sub.k !== 'off' || Play.subTouched) return;
+    for (var i = 0; i < Play.text.length; i++) if (Core.isEnglish(Core.trackLanguage(Play.text[i]))) { Play.setSub({ k: 't', i: i }); return; }
+    if (Play.online && Play.online.length) Play.setSub({ k: 'o', n: 0 });
+  },
+  subOptions: function () {
+    var out = [{ k: 'off' }], i;
+    for (i = 0; i < Play.text.length; i++) out.push({ k: 't', i: i });
+    for (i = 0; Play.online && i < Play.online.length; i++) out.push({ k: 'o', n: i });
+    return out;
+  },
+  subLabel: function (o) {
+    if (!o || o.k === 'off') return 'Off';
+    if (o.k === 't') { var l = Core.trackLanguage(Play.text[o.i]); return Core.isEnglish(l) ? 'English' : (l || 'Track ' + (o.i + 1)).toUpperCase(); }
+    return 'English (online' + (Play.online.length > 1 ? ' ' + (o.n + 1) : '') + ')';
+  },
+  setSub: function (o) {
+    Play.sub = o; Subs.clear(); $('subs').innerHTML = ''; Subs.last = '';
+    if (o.k === 't') { Play.B.selectTrack('TEXT', Play.text[o.i].index); Play.B.subsOff(false); }
+    else {
+      Play.B.subsOff(true);
+      if (o.k === 'o') Subs.load(Play.online[o.n].url, function () { Play.paintKeys(); Play.paintPicked(); }, function () {
+        if (Play.sub === o) { UI.toast('Couldn\'t load those subtitles'); var n = o.n + 1; if (Play.online[n]) Play.setSub({ k: 'o', n: n }); else Play.sub = { k: 'off' }; }
+      });
+    }
+    Play.paintKeys(); Play.paintPicked();
   },
   onTime: function (ms) {
     if (!Play.active) return;
     if (!Play.firstTime && ms > 0) {
       Play.firstTime = true; clearTimeout(Play.watchdog); UI.loading(false); Play.osd();
+      Play.showPicked();
       var x = Play.chain[Play.ci];
       if (Play.meta) Store.setLastStream(Play.meta.id, x.s);
     }
@@ -667,6 +772,7 @@ var Play = {
       if (ms < Play.resumeAt - 10000) { Play.B.seek(Play.resumeAt); return; }
     }
     Play.pos = ms;
+    Subs.show(ms);
     if (!Play.dur) Play.dur = Play.B.duration();
     if (now() - Play.saveT > 15000) Play.save();
     Play.paintBar();
@@ -780,7 +886,7 @@ var Play = {
       if (seq !== Play.seq) return;
       var chain = Play.pickAny(ranked);
       if (!chain.length) { Play.close(); UI.toast('No source found for ' + epLabel(n.season, n.episode) + '.', 6000); return; }
-      Play.begin(meta, n, chain, { resume: false });
+      Play.begin(meta, n, chain, { resume: false, found: Play.countPlayable(ranked) });
     }, { prev: prev });
   },
   close: function () {
@@ -789,14 +895,15 @@ var Play = {
     Play.hideUpNext();
     if (Play.B) Play.B.stop();
     Play.active = false; Play.seq = (Play.seq || 0) + 1;
-    document.body.className = ''; $('osd').className = 'hidden'; $('paused').className = 'hidden'; $('subs').innerHTML = '';
+    document.body.className = ''; $('osd').className = 'hidden'; $('subs').style.bottom = ''; $('paused').className = 'hidden'; $('subs').innerHTML = '';
+    Subs.clear(); Play.subSeq = (Play.subSeq || 0) + 1; Play.pickedOn = false; $('picked').className = 'hidden';
     UI.loading(false);
     Home.refreshCw(); Detail.refresh();
   },
   osd: function (stay) {
-    $('osd').className = ''; clearTimeout(Play.osdT);
+    $('osd').className = ''; $('subs').style.bottom = '380px'; clearTimeout(Play.osdT);
     Play.paintKeys(); Play.paintBar();
-    if (!stay && !Play.paused) Play.osdT = setTimeout(function () { if (!Play.paused && Play.seekTarget < 0) $('osd').className = 'hidden'; }, 4500);
+    if (!stay && !Play.paused) Play.osdT = setTimeout(function () { if (!Play.paused && Play.seekTarget < 0) { $('osd').className = 'hidden'; $('subs').style.bottom = ''; } }, 4500);
   },
   paintBar: function () {
     if ($('osd').className) return;
@@ -806,12 +913,34 @@ var Play = {
     $('osdPos').innerHTML = fmt(p) + (Play.seekTarget >= 0 ? '  (' + (Play.seekTarget >= Play.pos ? '+' : '-') + fmt(Math.abs(Play.seekTarget - Play.pos)) + ')' : '');
     $('osdLeft').innerHTML = Play.dur ? '-' + fmt(Play.dur - p) : '';
   },
+  /* "Best source picked: 1080p · 2.1 GB · English audio" so it's clear what's playing and why. */
+  showPicked: function () {
+    clearTimeout(Play.pickedT);
+    Play.pickedOn = true; Play.paintPicked();
+    Play.pickedT = setTimeout(function () { Play.pickedOn = false; $('picked').className = 'hidden'; }, 8000);
+  },
+  paintPicked: function () {
+    if (!Play.pickedOn || !Play.chain[Play.ci]) return;
+    var x = Play.chain[Play.ci], r = x.r, line = [Streams.quality(r)], sz = Streams.size(r);
+    if (sz) line.push(sz);
+    var at = Play.aIdx >= 0 && Play.audio[Play.aIdx] ? Core.trackLanguage(Play.audio[Play.aIdx]) : '';
+    if (Core.isEnglish(at) || r.lang === 'en' || r.lang === 'multi') line.push('English audio');
+    else if (at) line.push(at.toUpperCase() + ' audio');
+    if (Play.sub.k !== 'off') line.push(Play.subLabel(Play.sub) + ' subtitles');
+    var name = String(x.s.name || '').split('\n')[0].replace(/\[[^\]]*\]\s*/g, '') || x.s._host || '';
+    var small = [name];
+    if (r.cache === 'cached') small.push('ready to play');
+    if (Play.found > 1) small.push('picked from ' + Play.found + ' sources');
+    var title = Play.manual && Play.ci === 0 ? 'Playing your pick' : Play.ci > 0 ? 'Switched to the next best source' : 'Best source picked';
+    $('picked').innerHTML = '<b>&#10003;&nbsp; ' + title + '</b><div class="l1">' + esc(line.join('  ·  ')) + '</div><div class="l2">' + esc(small.join('  ·  ')) + '</div>';
+    $('picked').className = '';
+  },
   paintKeys: function () {
     var a = Play.aIdx >= 0 && Play.audio[Play.aIdx] ? (Core.trackLanguage(Play.audio[Play.aIdx]) || 'track ' + (Play.aIdx + 1)).toUpperCase() : 'Default';
-    var t = Play.tIdx >= 0 ? (Core.trackLanguage(Play.text[Play.tIdx]) || 'on').toUpperCase() : 'Off';
+    var t = Play.subLabel(Play.sub);
     $('osdKeys').innerHTML = '&#9664; &#9654; skip 10s &nbsp; OK pause' +
       (Play.audio.length > 1 ? '<span class="key y"></span>Audio: ' + esc(a) : '') +
-      (Play.text.length ? '<span class="key g"></span>Subtitles: ' + esc(t) : '') +
+      (Play.subOptions().length > 1 ? '<span class="key g"></span>Subtitles: ' + esc(t) : '') +
       '<span class="key b"></span>Other source' + (Play.video ? '<span class="key r"></span>Next episode' : '');
   },
   togglePause: function () {
@@ -839,10 +968,14 @@ var Play = {
     Play.osd();
   },
   cycleSubs: function () {
-    if (!Play.text.length) { UI.toast('No subtitles in this file'); return; }
-    Play.tIdx = Play.tIdx + 1 >= Play.text.length ? -1 : Play.tIdx + 1;
-    if (Play.tIdx >= 0) { Play.B.selectTrack('TEXT', Play.text[Play.tIdx].index); Play.B.subsOff(false); Store.set('subs', Core.trackLanguage(Play.text[Play.tIdx]) || 'on'); }
-    else { Play.B.subsOff(true); $('subs').innerHTML = ''; Store.set('subs', 'off'); }
+    var opts = Play.subOptions(), cur = 0, i;
+    if (opts.length < 2) { UI.toast(Play.online === null ? 'Still looking for subtitles' : 'No subtitles found for this one'); return; }
+    for (i = 0; i < opts.length; i++) if (opts[i].k === Play.sub.k && opts[i].i === Play.sub.i && opts[i].n === Play.sub.n) cur = i;
+    var next = opts[(cur + 1) % opts.length];
+    Play.subTouched = true;
+    Play.setSub(next);
+    Store.set('subs', next.k === 'off' ? 'off' : 'eng');
+    UI.toast('Subtitles: ' + Play.subLabel(next), 2500);
     Play.osd();
   },
   otherSource: function () {
@@ -937,9 +1070,11 @@ var Settings = {
       { id: 'res', label: 'Best quality to pick', value: p.maxRes >= 2160 ? '4K' : '1080p' },
       { id: 'lang', label: 'Audio language', value: p.lang === 'any' ? 'Any' : 'English first' },
       { id: 'next', label: 'Play the next episode automatically', value: p.autoNext ? 'On' : 'Off' },
+      { id: 'subs', label: 'English subtitles', value: Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' ? 'Off' : 'On' },
       { id: 'clear', label: 'Clear Continue Watching', value: Store.cw().length + (Store.cw().length === 1 ? ' title' : ' titles') },
       { id: 'reload', label: 'Reload home rows', value: '' }
     ];
+    if (Update.latest) Settings.items.unshift({ id: 'update', label: 'Update ready: Nuvio Basic ' + Update.latest, value: 'How to install' });
   },
   open: function () { Settings.build(); Settings.paint(); },
   paint: function (focused) {
@@ -950,7 +1085,8 @@ var Settings = {
     }
     $('setList').innerHTML = h;
     var hosts = []; for (var a = 0; a < CFG.streamAddons.length; a++) hosts.push(hostOf(CFG.streamAddons[a]));
-    $('setInfo').innerHTML = 'Sources: ' + esc(hosts.join(', ') || 'none set') + '<br>Set up by TV Setup' + (CFG.builtAt ? ' on ' + esc(CFG.builtAt) : '') + '. To change addons, edit them in TV Setup on your phone and run Samsung setup again.<br>Nuvio Basic ' + esc(CFG.version || '');
+    $('setInfo').innerHTML = '';
+    $('setList').innerHTML = h + '<div class="setfoot">' + 'Sources: ' + esc(hosts.join(', ') || 'none set') + '<br>Set up by TV Setup' + (CFG.builtAt ? ' on ' + esc(CFG.builtAt) : '') + '. To change addons, edit them in TV Setup on your phone and run Samsung setup again.<br>Nuvio Basic ' + esc(CFG.version || '') + '</div>';
   },
   key: function (k) {
     if (k === KEY.UP) { if (Settings.f > 0) Settings.f--; else { Top.enter('settings'); Settings.paint(false); return; } }
@@ -960,6 +1096,8 @@ var Settings = {
       if (id === 'res') Store.setPref('maxRes', p.maxRes >= 2160 ? 1080 : 2160);
       else if (id === 'lang') Store.setPref('lang', p.lang === 'any' ? 'en' : 'any');
       else if (id === 'next') Store.setPref('autoNext', !p.autoNext);
+      else if (id === 'subs') Store.set('subs', Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' ? 'eng' : 'off');
+      else if (id === 'update') UI.toast('On the phone: open TV Setup, tap this TV, then run Samsung setup. Continue Watching stays.', 10000);
       else if (id === 'clear') { Store.set('cw', []); Home.refreshCw(); UI.toast('Continue Watching cleared'); }
       else if (id === 'reload') { Streams.cache = {}; Home.load(); UI.toast('Reloading'); }
       Streams.cache = {};
@@ -1038,6 +1176,7 @@ var App = {
       else { Play.B.restore(); }
     });
     UI.clock(); setInterval(UI.clock, 15000);
+    setTimeout(Update.check, 8000); setInterval(Update.check, 12 * 3600000);
     setInterval(Play.endCheck, 1000);
     UI.show('home');
     Home.load();

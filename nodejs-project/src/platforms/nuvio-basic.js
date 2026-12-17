@@ -16,7 +16,7 @@ const JSZip = require("jszip");
 
 const APP_DIR = path.join(__dirname, "..", "..", "tizen", "nuvio_basic");
 const APP_IDS = ["NuvBasic01.NuvioBasic", "NuvBasic01"];
-const VERSION = "1.1.0";
+const VERSION = "1.2.0";
 const CINEMETA = "https://v3-cinemeta.strem.io";
 
 const DEFAULT_CATALOGS = [
@@ -26,7 +26,7 @@ const DEFAULT_CATALOGS = [
   { name: "Featured Series", addon: CINEMETA, type: "series", id: "imdbRating" }
 ];
 
-const DEFAULTS = { streamAddons: [], maxRes: 1080, lang: "en", autoNext: true, catalogs: DEFAULT_CATALOGS, metaAddon: CINEMETA, scrapers: { torrentsdb: true, comet: true } };
+const DEFAULTS = { streamAddons: [], maxRes: 1080, lang: "en", autoNext: true, subs: "eng", catalogs: DEFAULT_CATALOGS, metaAddon: CINEMETA, scrapers: { torrentsdb: true, comet: true } };
 
 // ---- Extra scrapers, made from the debrid key already in a Torrentio-style link.
 const DEBRID = ["realdebrid", "alldebrid", "premiumize", "torbox", "debridlink", "offcloud", "easydebrid"];
@@ -106,6 +106,7 @@ function normalize(input = {}) {
   delete cfg.extras;
   cfg.lang = cfg.lang === "any" ? "any" : "en";
   cfg.autoNext = cfg.autoNext !== false;
+  cfg.subs = cfg.subs === "off" ? "off" : "eng";
   if (!/^https?:\/\//i.test(cfg.metaAddon || "")) cfg.metaAddon = CINEMETA;
   cfg.catalogs = (Array.isArray(cfg.catalogs) ? cfg.catalogs : []).filter((c) => c && c.addon && c.type && c.id && c.name);
   if (!cfg.catalogs.length) cfg.catalogs = DEFAULT_CATALOGS;
@@ -149,6 +150,10 @@ async function tvConfig(cfg) {
     maxRes: cfg.maxRes,
     lang: cfg.lang,
     autoNext: cfg.autoNext,
+    subs: cfg.subs,
+    // Tests point these at a mock; normally the app's built-in defaults are used.
+    ...(cfg.subsAddon !== undefined ? { subsAddon: cfg.subsAddon } : {}),
+    ...(cfg.updateUrl ? { updateUrl: cfg.updateUrl } : {}),
     ...(await relayFor())
   };
 }

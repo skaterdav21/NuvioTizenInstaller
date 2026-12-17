@@ -1,3 +1,13 @@
+## 1.14.0
+
+- **TV Setup checks for its own updates.** When a newer version is out, a card at the top of the home screen says what's new with a **Download update** button. Chrome downloads it; tap **Open**, then **Update**. Saved TVs and the Samsung certificate stay. You can also check any time under Settings, **Updates**.
+- **Nuvio Basic 1.2:**
+  - **"Best source picked" card** when playback starts: quality, file size, English audio and subtitles, the scraper, and how many sources it chose from. If the first source fails it says it switched to the next best one, and if you chose one yourself it says so.
+  - **English subtitles on by default.** It uses the file's own English subtitles, or finds English ones online when the file has none. **Green** on the remote switches them off and on, and the choice is remembered. There's a toggle for this in Samsung setup and in the TV's Settings.
+  - **English audio by default**, as before: multi-language files switch to the English track.
+  - **Update notice on the TV.** Nuvio Basic checks for a newer version and tells you once, with a line in its Settings on how to install it from the phone.
+  - Subtitles move up when the player controls are showing, so they're never hidden.
+
 ## 1.13.0
 
 Nuvio Basic 1.1, from Maggie's first week with it:

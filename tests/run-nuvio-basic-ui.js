@@ -44,6 +44,8 @@ function routes(u) {
   if (u === "/stream/movie/tt9.json") return { streams: [tio("1080p", "Test.Movie.2024.1080p.WEB-DL-GRP", "movie", "")] };
   if (/^\/stream\//.test(u)) return { streams: [] };
   if (/^\/slow\/stream\//.test(u)) return "SLOW";
+  if (/^\/subs\/subtitles\//.test(u)) return { subtitles: [{ id: "1", lang: "spa", url: `${base}/srt/es.srt` }, { id: "2", lang: "eng", url: `${base}/srt/en.srt` }] };
+  if (u === "/gh/latest") return { tag_name: "v99.0.0", assets: [{ name: "TVSetup-99.0.0.apk" }, { name: "nuvio-basic-9.9.9.json" }] };
   return null;
 }
 
@@ -54,6 +56,7 @@ function serve(appDir) {
       hits.push(u);
       res.setHeader("Access-Control-Allow-Origin", "*");
       const j = routes(u);
+      if (u.startsWith("/srt/")) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("1\r\n00:00:00,300 --> 00:02:30,000\r\n<i>Hello from subtitles</i>\r\n"); }
       if (j === "SLOW") { setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ streams: [] })); }, 15000); return; }
       if (j) { res.writeHead(200, { "Content-Type": "application/json" }); return res.end(JSON.stringify(j)); }
       let file = null;
@@ -87,7 +90,7 @@ function serve(appDir) {
   const store = require(path.join(root, "src/core/store")); store.init(dataDir);
   const basic = require(path.join(root, "src/platforms/nuvio-basic")); basic.init({ store, userDataDir: dataDir });
   const cat = (name, type) => ({ name, addon: base, type, id: "top" });
-  const built = await basic.build({ streamAddons: [`${base}/manifest.json`, `${base}/slow/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 2160 }, dataDir);
+  const built = await basic.build({ streamAddons: [`${base}/manifest.json`, `${base}/slow/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 1080, subsAddon: `${base}/subs`, updateUrl: `${base}/gh/latest` }, dataDir);
   const zip = await JSZip.loadAsync(fs.readFileSync(built.path));
   for (const f of Object.keys(zip.files)) fs.writeFileSync(path.join(appDir, f), await zip.files[f].async("nodebuffer"));
 
@@ -130,6 +133,18 @@ function serve(appDir) {
   const waited = Date.now() - t0;
   assert.ok(waited < 12000, "didn't wait for the 15 s scraper: " + waited + " ms");
   console.log("ok started in", waited, "ms with one scraper hanging");
+  await page.waitForTimeout(700);
+  const picked = await page.evaluate(() => document.getElementById("picked").className + "|" + document.getElementById("picked").innerText.replace(/\s+/g, " "));
+  assert.ok(/^\|/.test(picked) && /Switched to the next best source/.test(picked) && /1080p · 2\.1 GB/.test(picked) && /English \(online\) subtitles/.test(picked) && /picked from 4 sources/.test(picked), "confirmation card: " + picked);
+  console.log("ok card:", picked.slice(1));
+  const sub = await page.evaluate(() => document.getElementById("subs").textContent);
+  assert.strictEqual(sub, "Hello from subtitles", "English subtitles on by default");
+  await shot("05b-picked-card-subs");
+  await key(404, 300);
+  assert.strictEqual(await page.evaluate(() => document.getElementById("subs").textContent), "", "Green turns them off");
+  await key(404, 600);
+  assert.strictEqual(await page.evaluate(() => Play.subLabel(Play.sub)), "English (online)", "and back on");
+  console.log("ok English subtitles on by default, Green cycles");
   const osdSrc = await page.evaluate(() => document.getElementById("osdSrc").textContent);
   assert.ok(/1080p {2}· {2}2\.1 GB {2}· {2}Torrentio/.test(osdSrc), "size shown on the player: " + osdSrc);
   assert.ok(!hits.includes("/v/ita.mp4") && !hits.includes("/v/wrong.mp4"), "never touched the Italian or wrong-episode file");
@@ -193,6 +208,9 @@ function serve(appDir) {
   await key("up"); await key("up"); await key("up"); await key("up", 300);
   await key("right"); await key("ok", 500);
   await shot("12-settings");
+  const upd = await page.evaluate(() => document.getElementById("setList").textContent);
+  assert.ok(/Update ready: Nuvio Basic 9\.9\.9/.test(upd), "update shown in Settings: " + upd);
+  console.log("ok update notice in Settings");
 
   assert.deepStrictEqual(errors, [], "no script errors: " + errors.join("\n"));
   console.log(`\nNuvio Basic UI: all checks passed, screenshots in ${OUT}`);
