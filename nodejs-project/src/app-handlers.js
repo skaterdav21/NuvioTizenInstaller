@@ -15,6 +15,7 @@ const debloat = require("./platforms/debloat");
 const orsay = require("./platforms/orsay");
 const looks = require("./platforms/looks");
 const lgRoot = require("./platforms/lg-root");
+const selfUpdate = require("./core/self-update");
 
 const APP_VERSION = (() => {
   try { return fs.readFileSync(path.join(__dirname, "..", "VERSION"), "utf8").trim(); } catch { return "dev"; }
@@ -56,6 +57,7 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
 
   handlers.set("app:info", async () => ({
     version: APP_VERSION,
+    ios: selfUpdate.IOS,
     profiles: PROFILES,
     settings: await store.getSettings(),
     devices: (await store.listDevices()).map(({ lg: lgSecrets, ...device }) => ({ ...device, hasLgKey: Boolean(lgSecrets?.key) })),
@@ -64,6 +66,14 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   }));
 
   handlers.set("settings:set", async (_event, patch) => store.setSettings(patch || {}));
+
+  // Self-update from GitHub releases (see core/self-update.js).
+  const updater = selfUpdate.createUpdater({ currentVersion: APP_VERSION, userDataDir, store, broadcast });
+  handlers.set("update:check", async (_event, request = {}) => updater.check(request));
+  handlers.set("update:fetch", async () => {
+    if (selfUpdate.IOS) throw new Error("On iPad and iPhone, update through AltStore or SideStore, or install the new IPA.");
+    return updater.fetchApk();
+  });
 
   handlers.set("scan:run", async (_event, phoneIp) => {
     const found = await scan.scan(phoneIp, {

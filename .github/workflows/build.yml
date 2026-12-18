@@ -75,6 +75,7 @@ jobs:
           node tests/test-orsay.js
           node tests/test-looks.js
           node tests/test-lg-root.js
+          node tests/test-self-update.js
 
       - name: Prepare signing key
         env:
@@ -135,6 +136,15 @@ jobs:
           java -jar "$RUNNER_TEMP/apktool.jar" d -f -s -o shell base/NuvioPlex-TV-Installer-1.2.3.apk
           sed -i 's|<string name="app_name">[^<]*</string>|<string name="app_name">TV Setup</string>|' shell/res/values/strings.xml
           sed -i "s/^  versionCode: .*/  versionCode: ${{ steps.ver.outputs.code }}/; s/^  versionName: .*/  versionName: ${{ steps.ver.outputs.version }}/" shell/apktool.yml
+          # Self-update installer (tv.setup.UpdateActivity) as a second dex, plus its manifest entries.
+          PLAT=$(ls -d "$ANDROID_HOME"/platforms/android-* | sort -V | tail -1)
+          BT=$(ls -d "$ANDROID_HOME"/build-tools/* | sort -V | tail -1)
+          echo "Updater against $PLAT with $BT"
+          mkdir -p "$RUNNER_TEMP/upd/classes"
+          javac -source 8 -target 8 -bootclasspath "$PLAT/android.jar" -cp "$PLAT/android.jar" -d "$RUNNER_TEMP/upd/classes" android/updater/src/tv/setup/*.java
+          "$BT/d8" --release --min-api 24 --lib "$PLAT/android.jar" --output "$RUNNER_TEMP/upd" $(find "$RUNNER_TEMP/upd/classes" -name '*.class')
+          cp "$RUNNER_TEMP/upd/classes.dex" shell/classes2.dex
+          python3 android/updater/patch_manifest.py shell/AndroidManifest.xml
           rm -f shell/assets/nodejs-project.zip
           (cd nodejs-project && zip -q -r -X ../shell/assets/nodejs-project.zip .)
           java -jar "$RUNNER_TEMP/apktool.jar" b -o unsigned.apk shell
@@ -202,12 +212,17 @@ jobs:
           mkdir -p Payload dist && cp -R "$APP" Payload/
           zip -qry "dist/TVSetup-$V.ipa" Payload
           cp "dist/TVSetup-$V.ipa" dist/TVSetup.ipa
+          # AltStore / SideStore source, so the iPads get each new version from the store app.
+          IFS=. read -r MA MI PA <<< "$V"
+          python3 make_source.py "$V" "$((MA * 10000 + MI * 100 + PA))" "dist/TVSetup-$V.ipa" ../CHANGELOG.md dist/altstore-source.json
           ls -la dist
 
       - uses: actions/upload-artifact@v4
         with:
           name: TVSetup-ipa
-          path: ios/dist/*.ipa
+          path: |
+            ios/dist/*.ipa
+            ios/dist/altstore-source.json
 
       - name: Add the IPA to the release
         if: github.ref == 'refs/heads/main'
@@ -215,4 +230,4 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v$(tr -d '[:space:]' < VERSION)"
-          gh release upload "$TAG" ios/dist/*.ipa --clobber
+          gh release upload "$TAG" ios/dist/*.ipa ios/dist/altstore-source.json --clobber

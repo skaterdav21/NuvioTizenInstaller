@@ -32,6 +32,8 @@ https://github.com/skaterdav21/NuvioTizenInstaller/releases/latest/download/Nuvi
 
 https://github.com/skaterdav21/NuvioTizenInstaller/releases/latest/download/TVSetup.ipa (iPad/iPhone, unsigned)
 
+The app checks `releases/latest` itself: Android downloads `NuvioTizenInstaller.apk` and installs it through `tv.setup.UpdateActivity` (`android/updater/`, compiled into the shell as a second dex by CI); iPad/iPhone point AltStore/SideStore at `altstore-source.json` on the release.
+
 A manual run (Actions → Build APK → Run workflow) on another branch builds both and keeps them as run artifacts without publishing a release.
 
 ### Sideloading the IPA

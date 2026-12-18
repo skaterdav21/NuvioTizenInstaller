@@ -239,7 +239,7 @@ function phoneIp() { try { return (bridge && bridge.getWifiIp()) || ""; } catch 
 function keepAwake(on) { try { bridge?.keepScreenOn(on); } catch {} }
 
 // ---------------- State & routing ----------------
-const state = { info: null, view: "home", stack: [], scan: { running: false, found: [], fraction: 0 }, target: null, summary: null, choices: null, job: null, log: [] };
+const state = { update: null, updateApk: null, info: null, view: "home", stack: [], scan: { running: false, found: [], fraction: 0 }, target: null, summary: null, choices: null, job: null, log: [] };
 
 function go(view, params = {}, replace = false) {
   if (!replace && state.view !== view) state.stack.push(state.view);
@@ -410,6 +410,7 @@ function viewHome() {
   const devices = state.info?.devices || [];
   const found = state.scan.found.filter((f) => !devices.some((d) => d.ip === f.ip && d.platform === f.platform));
   $("view").innerHTML = `
+    ${updateBanner()}${state.update?.available ? `<div style="height:14px"></div>` : ""}
     <h2>${devices.length ? "Your TVs" : "Let's set up a TV"}</h2>
     <p class="lede">${devices.length ? "Tap a TV to update Nuvio or run setup again." : "Install Nuvio, swap in a clean home screen and strip out ads and tracking. Takes about 5 minutes per TV."}</p>
     <div id="saved">${devices.map(deviceRow).join("")}</div>
@@ -429,7 +430,75 @@ function viewHome() {
     go("connect", { target: { profile: f.profile || (f.platform === "android" ? "androidtv" : f.platform), ip: f.ip, name: f.name || f.model } });
   });
   $("scan-btn").onclick = runScan;
+  $("update-banner")?.addEventListener("click", () => openUpdateSheet(state.update));
   setDock("Set up a TV", devices.length ? "Add another one" : "Pick your TV type", () => go("pick"), { pulse: !devices.length });
+}
+
+// ---------------- Updating TV Setup itself (GitHub releases) ----------------
+function updateBanner() {
+  const u = state.update;
+  if (!u?.available) return "";
+  return `<button class="key" id="update-banner" style="border-color:var(--blue)"><span class="glyph" style="background:var(--blue);color:#fff">↑</span><span class="grow"><span class="title">TV Setup ${esc(u.version)} is ready</span><span class="sub">You have ${esc(u.current)}. ${IOS ? "Tap for how to update" : "Tap to update"}</span></span><span class="chev">›</span></button>`;
+}
+function mb(bytes) { return `${(bytes / 1048576).toFixed(1)} MB`; }
+async function checkForUpdate(force) {
+  try {
+    state.update = await invoke("update:check", { force: Boolean(force) });
+    if (state.view === "home") viewHome();
+    return state.update;
+  } catch (e) { if (force) toast(e.message, 5000); return null; }
+}
+function installApk(file) {
+  toast("Tap Install on the next screen", 4000);
+  // The shell hands non-local links to Android; tvsetup-update:// opens TV Setup's own installer.
+  location.href = `tvsetup-update://install?file=${encodeURIComponent(file)}`;
+}
+function openUpdateSheet(u) {
+  if (!u) return;
+  const notes = String(u.notes || "").split("\n").filter((l) => l.trim()).slice(0, 8)
+    .map((l) => `<li><span>${esc(l.replace(/^[-*]\s*/, "").replace(/\*\*/g, ""))}</span></li>`).join("");
+  const head = u.available ? `<h2>TV Setup ${esc(u.version)}</h2><p class="lede">You have ${esc(u.current)}.</p>` : `<h2>You're up to date</h2><p class="lede">TV Setup ${esc(u.current)} is the latest.</p>`;
+  const what = notes ? `<h3>What's new${u.available ? "" : " in this version"}</h3><ul class="howto">${notes}</ul>` : "";
+  let actions = "";
+  if (u.available && IOS) {
+    const src = encodeURIComponent(u.sourceUrl);
+    actions = `<p class="small muted">Sideloaded apps can't replace themselves on iPad. Add TV Setup's source to AltStore or SideStore once; after that they offer each new version and keep it signed.</p>
+      <button class="key" data-ext="altstore://source?url=${src}"><span class="grow"><span class="title">Add to AltStore</span><span class="sub">Updates show under My Apps</span></span><span class="chev">›</span></button>
+      <button class="key" data-ext="sidestore://source?url=${src}"><span class="grow"><span class="title">Add to SideStore</span></span><span class="chev">›</span></button>
+      <button class="key" id="up-copysrc"><span class="grow"><span class="title">Copy source link</span><span class="sub">For Sideloadly users: re-sign the new IPA instead</span></span><span class="chev">›</span></button>
+      ${u.ipaUrl ? `<button class="key" data-ext="${esc(u.ipaUrl)}"><span class="grow"><span class="title">Download the IPA</span><span class="sub">${u.ipaSize ? mb(u.ipaSize) : ""}</span></span><span class="chev">›</span></button>` : ""}`;
+  } else if (u.available) {
+    actions = `<div class="scanbar hidden" id="up-bar"><i></i></div><p class="small muted" id="up-status">${u.apkSize ? `${mb(u.apkSize)} download.` : ""} Your saved TVs and settings stay.</p>
+      <button class="btn primary full" id="up-go">${state.updateApk?.version === u.version ? "Install" : "Download and install"}</button>`;
+  }
+  openSheet(`${head}${what}${actions}
+    <div style="height:8px"></div><button class="btn full" id="up-recheck">Check again</button>`);
+  $("up-recheck").onclick = async () => { closeSheet(); const r = await checkForUpdate(true); if (r) openUpdateSheet(r); };
+  $("up-copysrc")?.addEventListener("click", () => { bridge?.copyText(u.sourceUrl); toast("Source link copied"); });
+  document.querySelectorAll("[data-ext]").forEach((el) => el.onclick = () => { location.href = el.dataset.ext; });
+  $("up-go")?.addEventListener("click", async () => {
+    if (state.updateApk?.version === u.version) { installApk(state.updateApk.path); return; }
+    const button = $("up-go");
+    button.disabled = true; button.textContent = "Downloading…";
+    $("up-bar")?.classList.remove("hidden");
+    keepAwake(true);
+    try {
+      state.updateApk = await invoke("update:fetch");
+      button.disabled = false; button.textContent = "Install";
+      $("up-status").textContent = "Downloaded. If Android asks, allow TV Setup to install apps, then tap Install again.";
+      installApk(state.updateApk.path);
+    } catch (e) {
+      button.disabled = false; button.textContent = "Download and install";
+      $("up-status").textContent = e.message;
+    } finally { keepAwake(false); }
+  });
+}
+function updateProgress(p) {
+  const total = p.total || 0;
+  const bar = document.querySelector("#up-bar i");
+  if (bar && total) bar.style.width = `${Math.round(p.received / total * 100)}%`;
+  const status = $("up-status");
+  if (status) status.textContent = `Downloading, ${mb(p.received)}${total ? ` of ${mb(total)}` : ""} at ${mb(p.rate || 0)}/s`;
 }
 
 function prepChip() {
@@ -964,6 +1033,8 @@ function connectEvents() {
     } else if (channel === "scan:found") {
       if (!state.scan.found.some((f) => f.ip === payload.ip)) state.scan.found.push(payload);
       if (state.view === "home") viewHome();
+    } else if (channel === "update:progress") {
+      updateProgress(payload);
     } else if (channel === "orsay:event") {
       orsayEvent(payload);
     } else if (channel === "device:authPrompt") {
@@ -1196,6 +1267,7 @@ async function openSettings() {
     <label class="field"><span>Backup password</span><input type="password" id="cert-pass"></label>
     <div class="row"><button class="btn" id="cert-export">Back up</button><button class="btn" id="cert-import">Restore</button></div>
     <h3>Help</h3><button class="key" id="guide-open"><span class="grow"><span class="title">How to turn on developer mode</span><span class="sub">Samsung, LG, Android TV, Shield, onn, Sony, Fire TV, older Samsung</span></span><span class="chev">›</span></button>
+    <h3>Updates</h3><button class="key" id="update-check"><span class="glyph">↑</span><span class="grow"><span class="title">Check for updates</span><span class="sub">${state.update?.available ? `TV Setup ${esc(state.update.version)} is ready` : `You have ${esc(state.info.version)}${state.info.settings?.updateCheckedAt ? `, checked ${esc(relTime(state.info.settings.updateCheckedAt))}` : ""}`}</span></span><span class="chev">›</span></button>
     <h3>About</h3><p class="small muted">TV Setup ${esc(state.info.version)}. Horizon Home from Horizon Home Kit (MIT). Debloat lists and minimal home screen from CleanYourTV (MIT, ${esc(state.info.lists.count)} tested lists). Nuvio Legacy by iqui27. Nuvio by NuvioMedia. <a class="link" href="legacy-installer.html?t=${encodeURIComponent(token)}">Old Samsung installer</a></p>`, () => {});
   const save = async () => { state.info.settings = await invoke("settings:set", { autoPrepare: document.querySelector('[name="set-auto"]').checked, prepareAllPlatforms: document.querySelector('[name="set-all"]').checked }); };
   document.querySelector('[name="set-auto"]').onchange = save; document.querySelector('[name="set-all"]').onchange = save;
@@ -1213,6 +1285,7 @@ async function openSettings() {
   };
   ["hz-name", "hz-tmdb", "hz-livetv", "hz-ndid", "hz-ndkey"].forEach((id) => $(id).addEventListener("change", saveHorizon));
   $("guide-open").onclick = () => { closeSheet(); go("guide"); };
+  $("update-check").onclick = async () => { const el = $("update-check"); el.disabled = true; const r = await checkForUpdate(true); closeSheet(); if (r) openUpdateSheet(r); };
   $("prep-now").onclick = () => { closeSheet(); prepare(true); };
   $("clear").onclick = async () => { await invoke("storage:clear"); toast("Downloads cleared"); closeSheet(); };
   $("cert-export").onclick = async () => {
@@ -1242,6 +1315,7 @@ async function refreshInfo() { state.info = await invoke("app:info"); }
   if (state.info?.settings?.autoPrepare) setTimeout(() => prepare(false), 2500);
   if (state.info?.devices?.some((d) => d.platform === "lg")) invoke("lg:extendAll").catch(() => {});
   if (!(state.info?.devices || []).length) setTimeout(runScan, 600);
+  setTimeout(() => checkForUpdate(false), 1500);
 })();
 </script>
 </body>

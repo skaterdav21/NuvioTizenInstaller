@@ -1,3 +1,9 @@
+## 1.13.0
+
+- **TV Setup updates itself from GitHub.** When a new version is out, a banner on the home screen says so (checked when the app opens, at most every 6 hours). Tap it, then **Download and install**: the APK downloads with progress and Android's installer opens. The first time, Android asks you to allow TV Setup to install apps; allow it and tap **Install** again. Your saved TVs and settings stay. **Settings → Check for updates** checks right away.
+- **iPad and iPhone:** sideloaded apps can't replace themselves, so the same banner offers **Add to AltStore** or **Add to SideStore**. Add TV Setup's source once and the store app shows each new version and keeps it signed. Source link: https://github.com/skaterdav21/NuvioTizenInstaller/releases/latest/download/altstore-source.json
+- Updates need this version installed by hand once; after that they come through the app.
+
 ## 1.12.0
 
 - **LG TV Home: only when you press Home.** New switch, on by default: TV Home no longer opens about 20 seconds after power-on (which also covered whatever was on the HDMI input, like a streaming box), and it closes itself once an app or input takes over, so backing out of an app or turning the TV on never lands on it. It comes back only when you press Home (or open its app tile). The TV just stays on whatever was last on screen.
