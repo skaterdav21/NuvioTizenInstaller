@@ -24,8 +24,26 @@ const CATALOG = {
     package: "com.nuvio.tv",
     patterns: { arm64: /^app-full-arm64-v8a-release\.apk$/i, armv7: /^app-full-armeabi-v7a-release\.apk$/i }
   },
+  // Two forks with Live TV and a Sports Hub. Own package names, so they sit next to official Nuvio.
+  "nuvio-launcher": {
+    label: "Nuvio TV Launcher",
+    short: "Nuvio TV Launcher",
+    repo: "Br0ck25/NuvioTVLauncher",
+    package: "com.nuvio.tv.launcher",
+    claimsHome: true, // its MainActivity is always a Home candidate
+    patterns: { arm64: /^app-full-arm64-v8a-release\.apk$/i, armv7: /^app-full-armeabi-v7a-release\.apk$/i }
+  },
+  // This repo also publishes phone builds (Nuvio-ReSeq-Mobile-v…); the pattern only takes the TV ones.
+  "nuvio-reseq": {
+    label: "Nuvio ReSeq",
+    short: "Nuvio ReSeq",
+    repo: "abbaskip/Nuvio-ReSeq",
+    package: "io.github.abbaskip.nuvioreseq",
+    patterns: { arm64: /^Nuvio-ReSeq-v[\w.-]+-arm64-v8a\.apk$/i, armv7: /^Nuvio-ReSeq-v[\w.-]+-armeabi-v7a\.apk$/i }
+  },
   "nuvio-legacy-android": {
     label: "Nuvio Legacy (native, lite)",
+    short: "Nuvio Legacy",
     repo: "iqui27/nuvio-native-legacy",
     package: "space.nuvio.nativelegacy",
     patterns: { arm64: /-android-lite-arm64\.apk$/i, armv7: /-android-lite-armv7\.apk$/i }

@@ -114,6 +114,16 @@ function fireOsLabel(info) {
   return exact ? `Fire OS ${exact}` : `Fire OS ${fireOsVersion(info)}`;
 }
 
+// Every Nuvio the app can put on an Android TV, best match first when several are installed.
+const NUVIO_IDS = ["nuvio-official", "nuvio-launcher", "nuvio-reseq", "nuvio-legacy-android"];
+const NUVIO_PKGS = NUVIO_IDS.map((id) => assets.CATALOG[id].package);
+
+// The Nuvio this TV uses: the one picked in setup, else whichever is installed.
+function nuvioPackage(choices, device) {
+  if (NUVIO_IDS.includes(choices?.nuvio)) return assets.CATALOG[choices.nuvio].package;
+  return NUVIO_PKGS.find((pkg) => device?.packages?.has(pkg)) || NUVIO_PKGS[0];
+}
+
 function recommendNuvio(device) {
   // The official app is the full experience; the native lite build is far lighter on RAM.
   if (device.memMb && device.memMb < 1700) return "nuvio-legacy-android";
@@ -141,7 +151,7 @@ async function inspect({ ip, profile }, { onAuthPrompt } = {}) {
   const adb = await getConnection(ip, { onAuthPrompt });
   const device = await readDevice(adb);
   const plan = debloat.buildPlan(device);
-  const nuvioInstalled = ["com.nuvio.tv", "space.nuvio.nativelegacy"].filter((pkg) => device.packages.has(pkg));
+  const nuvioInstalled = NUVIO_PKGS.filter((pkg) => device.packages.has(pkg));
   const deviceKey = `android-${device.serial || ip}`;
   const undo = await store.getUndo(deviceKey);
   const tvName = await readName(adb).catch(() => "");
@@ -433,8 +443,18 @@ async function run({ ip, profile, choices }, job) {
         if (!/Success/.test(output)) throw new Error(output.split("\n").pop());
         return "Your Nuvio build is installed";
       }
-      const result = await installApk(adb, job, step, { id: choices.nuvio, variant: device.abi }, { label: "Nuvio", replaceIncompatible: choices.replaceIncompatible });
+      const entry = assets.CATALOG[choices.nuvio];
+      const homeBefore = entry?.claimsHome ? (await adb.shell(`${HOME_QUERY} 2>/dev/null | tail -n 1`)).trim() : "";
+      const result = await installApk(adb, job, step, { id: choices.nuvio, variant: device.abi }, { label: entry?.short || "Nuvio", replaceIncompatible: choices.replaceIncompatible });
       installedPackages.push(result.file.package);
+      if (homeBefore.includes("/")) {
+        // A new Home candidate can make Android forget the chosen Home and show its chooser: put it back.
+        const homeAfter = (await adb.shell(`${HOME_QUERY} 2>/dev/null | tail -n 1`)).trim();
+        if (homeAfter !== homeBefore) {
+          await adb.shell(`cmd package set-home-activity --user 0 ${homeBefore} >/dev/null 2>&1; true`);
+          job.log(`Kept ${appLabel(homeBefore.split("/")[0])} as the home screen.`);
+        }
+      }
       if (result.status === "kept") step.skip(result.detail);
       return result.detail;
     }, { optional: true });
@@ -494,7 +514,7 @@ async function run({ ip, profile, choices }, job) {
       for (const key of keys) before[key] = (await adb.shell(`settings get global ${key}`)).trim();
       await store.updateUndo(deviceKey, (undo) => ({ ...undo, settings: { ...before, ...undo.settings } }));
       await adb.shell(keys.map((key) => `settings put global ${key} 0.5`).join("; "));
-      const compileTargets = [...new Set([...installedPackages, LAUNCHER_PKG, HORIZON.pkg, "com.nuvio.tv", "space.nuvio.nativelegacy"])];
+      const compileTargets = [...new Set([...installedPackages, LAUNCHER_PKG, HORIZON.pkg, ...NUVIO_PKGS])];
       let index = 0;
       for (const pkg of compileTargets) {
         index += 1;
@@ -509,16 +529,16 @@ async function run({ ip, profile, choices }, job) {
 
   await job.run("finish", async () => {
     await adb.shell(`am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1; true`);
-    await store.saveDevice({ id: deviceKey, platform: "android", profile, ip, name: `${device.manufacturer} ${device.model}`.trim(), model: device.model, serial: device.serial, lastSetup: Date.now(), choices: { ...choices, debloat: undefined } });
+    await store.saveDevice({ id: deviceKey, platform: "android", profile, ip, name: `${device.manufacturer} ${device.model}`.trim(), model: device.model, serial: device.serial, lastSetup: Date.now(), nuvioPkg: nuvioPackage(choices, device), choices: { ...choices, debloat: undefined } });
     return "The TV is back on its home screen";
   });
   return { deviceKey };
 }
 
 function defaultDock(choices, device) {
-  const nuvioPkg = choices.nuvio === "nuvio-legacy-android" ? "space.nuvio.nativelegacy" : "com.nuvio.tv";
+  const nuvioPkg = nuvioPackage(choices, device);
   const youtube = choices.smarttube ? "com.teamsmart.videomanager.tv" : device.isFire ? "com.amazon.firetv.youtube" : "com.google.android.youtube.tv";
-  const dock = [nuvioPkg, "com.nuvio.tv", "space.nuvio.nativelegacy", youtube, "com.plexapp.android", "com.netflix.ninja", ...(device.isFire ? ["com.amazon.amazonvideo.livingroom"] : [])];
+  const dock = [nuvioPkg, ...NUVIO_PKGS.filter((pkg) => device.packages?.has(pkg)), youtube, "com.plexapp.android", "com.netflix.ninja", ...(device.isFire ? ["com.amazon.amazonvideo.livingroom"] : [])];
   return [...new Set(dock)].slice(0, 5);
 }
 
@@ -559,7 +579,7 @@ async function customizeHome({ ip, deviceKey, look, buttons, openOnStart, openOn
 }
 
 const APP_LABELS = {
-  "com.nuvio.tv": "Nuvio", "space.nuvio.nativelegacy": "Nuvio Legacy", "com.teamsmart.videomanager.tv": "SmartTube",
+  "com.nuvio.tv": "Nuvio", "com.nuvio.tv.launcher": "Nuvio TV Launcher", "io.github.abbaskip.nuvioreseq": "Nuvio ReSeq", "space.nuvio.nativelegacy": "Nuvio Legacy", "com.teamsmart.videomanager.tv": "SmartTube",
   "com.google.android.youtube.tv": "YouTube", "com.plexapp.android": "Plex", "com.netflix.ninja": "Netflix",
   "com.amazon.amazonvideo.livingroom": "Prime Video", "com.disney.disneyplus": "Disney+", "com.wbd.stream": "Max",
   "com.hulu.livingroomplus": "Hulu", "com.google.android.tv": "Live TV", "com.android.tv.settings": "Settings",
@@ -578,7 +598,7 @@ async function listApps({ ip }) {
   const out = await adb.shell("cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LEANBACK_LAUNCHER 2>/dev/null; cmd package query-activities --brief -a android.intent.action.MAIN -c android.intent.category.LAUNCHER 2>/dev/null");
   const pkgs = [...new Set(out.split(/\r?\n/).map((l) => l.trim()).filter((l) => /^[\w.]+\/[\w.$]+$/.test(l)).map((l) => l.split("/")[0]))]
     .filter((p) => p !== LAUNCHER_PKG && !/^com\.android\.(documentsui|providers)/.test(p));
-  const order = ["com.nuvio.tv", "space.nuvio.nativelegacy", "com.teamsmart.videomanager.tv", "com.plexapp.android"];
+  const order = [...NUVIO_PKGS, "com.teamsmart.videomanager.tv", "com.plexapp.android"];
   pkgs.sort((a, b) => (order.indexOf(a) + 1 || 99) - (order.indexOf(b) + 1 || 99) || appLabel(a).localeCompare(appLabel(b)));
   return pkgs.map((pkg) => ({ pkg, label: appLabel(pkg) }));
 }

@@ -611,8 +611,11 @@ function viewPlan() {
   if (s.platform === "android") {
     const rec = s.recommendations;
     const has = s.installed.nuvio.length;
-    body += `<div class="group"><div class="head"><b>Nuvio</b>${has ? `<span class="muted">already installed</span>` : ""}</div>
+    const heavy = rec.nuvio === "nuvio-legacy-android" ? " Likely slow here: this TV is short on memory." : "";
+    body += `<div class="group"><div class="head"><b>Nuvio</b>${has ? `<span class="muted">${esc(s.installed.nuvio.map(appName).join(", "))} installed</span>` : ""}</div>
       ${radio("nuvio", "nuvio-official", c.nuvio, "Nuvio for Android TV", "The full official app.", rec.nuvio === "nuvio-official")}
+      ${radio("nuvio", "nuvio-launcher", c.nuvio, "Nuvio TV Launcher", `Nuvio with a Sports Hub, Live TV guide, YouTube and Music. Installs next to the official app.${heavy}`)}
+      ${radio("nuvio", "nuvio-reseq", c.nuvio, "Nuvio ReSeq", `Nuvio with a Sports Hub, Live TV guide, recording and multiview. Installs next to the official app.${heavy}`)}
       ${radio("nuvio", "nuvio-legacy-android", c.nuvio, "Nuvio Legacy (lite)", "Native build, much lighter on memory. Best for older or low-RAM boxes.", rec.nuvio === "nuvio-legacy-android")}
       ${radio("nuvio", "custom", c.nuvio, "My own Nuvio build", c.customApkName ? `Using ${esc(c.customApkName)}` : "Pick an APK file from this phone.")}
       ${radio("nuvio", "skip", c.nuvio, has ? "Keep the installed one" : "Don't install Nuvio", "")}
@@ -627,7 +630,7 @@ function viewPlan() {
     const hz = state.info?.settings?.horizon || {};
     const canHome = !(s.sdk && s.sdk < 26);
     if (s.isFire) c.homeStyle = "clean";
-    const styleOptions = canHome && s.isFire ? radio("style", "clean", "clean", "Minimal (CleanYourTV)", "Your apps in a tidy grid with Nuvio first. Horizon Home isn't offered on Fire TV.", true) : canHome ? radio("style", "horizon", c.homeStyle, "Horizon Home", `Artwork backdrop, Nuvio's Continue Watching, a Live TV guide, memory and weather in the top bar. About 160 MB.${c.nuvio === "nuvio-legacy-android" ? " Continue Watching needs the official Nuvio app." : ""}${!hz.tmdb ? " Add a TMDB key in Settings for artwork." : ""}`, rec.homeStyle === "horizon") +
+    const styleOptions = canHome && s.isFire ? radio("style", "clean", "clean", "Minimal (CleanYourTV)", "Your apps in a tidy grid with Nuvio first. Horizon Home isn't offered on Fire TV.", true) : canHome ? radio("style", "horizon", c.homeStyle, "Horizon Home", `Artwork backdrop, Nuvio's Continue Watching, a Live TV guide, memory and weather in the top bar. About 160 MB.${c.nuvio !== "nuvio-official" ? " Continue Watching needs the official Nuvio app." : ""}${!hz.tmdb ? " Add a TMDB key in Settings for artwork." : ""}`, rec.homeStyle === "horizon") +
       radio("style", "clean", c.homeStyle, "Minimal (CleanYourTV)", "Just your apps in a tidy grid with Nuvio first. Lightest on memory.", rec.homeStyle === "clean") : "";
     body += `<div class="group"><div class="head"><b>Home screen</b><span class="muted">no ads, Nuvio first</span></div>${styleOptions}${canHome ? `<div class="opt" style="padding-bottom:0"><span class="d">How it takes over Home</span></div>` : ""}${homeOptions}</div>`;
     if (canHome && c.homeStyle === "clean" && c.homeMode !== "none") {
@@ -772,7 +775,7 @@ function bindPlan() {
       try { c.customApk = await upload(file); c.customApkName = file.name; c.nuvio = "custom"; } catch (e) { toast(e.message); }
       render(); return;
     }
-    c.nuvio = el.value; setDock("Start setup", estimate(), startRun);
+    c.nuvio = el.value; if (c.openOnStart) c.openOnStart = nuvioPkgFor(c.nuvio, state.summary); render();
   });
   document.querySelectorAll('input[name="home"]').forEach((el) => el.onchange = () => { c.homeMode = el.value; });
   document.querySelectorAll('input[name="style"]').forEach((el) => el.onchange = () => { c.homeStyle = el.value; render(); });
@@ -785,7 +788,7 @@ function bindPlan() {
   const bindToggle = (name, key) => { const el = document.querySelector(`input[name="${name}"]`); if (el) el.onchange = () => { c[key] = el.checked; }; };
   bindToggle("speed", "speed"); bindToggle("smarttube", "smarttube"); bindToggle("replace", "replaceIncompatible"); bindToggle("dns", "dnsBlock");
   bindLooks((id) => { c.look = id; render(); });
-  { const el = document.querySelector('input[name="onstart"]'); if (el) el.onchange = () => { c.openOnStart = el.checked ? (c.nuvio === "nuvio-legacy-android" ? "space.nuvio.nativelegacy" : "com.nuvio.tv") : ""; }; }
+  { const el = document.querySelector('input[name="onstart"]'); if (el) el.onchange = () => { c.openOnStart = el.checked ? nuvioPkgFor(c.nuvio, state.summary) : ""; }; }
   $("variant")?.addEventListener("change", (e) => { c.legacyVariant = e.target.value; });
   document.querySelectorAll('input[name="sapp"]').forEach((el) => el.onchange = () => { const keep = basicCollect(); if (keep) Object.assign(state.basicCfg, keep); c.app = el.value; render(); });
   $("review-btn")?.addEventListener("click", openReview);
@@ -1109,7 +1112,7 @@ function openDevice(id) {
       <button class="key" id="dv-start"><span class="glyph">On</span><span class="grow"><span class="title">When the TV turns on</span><span class="sub">${d.home?.openOnStart ? `Opens ${esc(appName(d.home.openOnStart))}` : "Shows the home screen"}</span></span><span class="chev">›</span></button>` : ""}
     <div style="height:8px"></div><button class="btn full danger" id="dv-remove">Forget this TV</button>`);
   $("dv-setup").onclick = () => { closeSheet(); go("connect", { target: { profile: d.profile, ip: d.ip, passphrase: "" } }); setTimeout(connectNow, 50); };
-  $("dv-open")?.addEventListener("click", async () => { try { await invoke("device:launch", { ip: d.ip, pkg: d.choices?.nuvio === "nuvio-legacy-android" ? "space.nuvio.nativelegacy" : "com.nuvio.tv" }); toast("Opening on the TV"); } catch (e) { toast(e.message); } closeSheet(); });
+  $("dv-open")?.addEventListener("click", async () => { try { await invoke("device:launch", { ip: d.ip, pkg: d.nuvioPkg || nuvioPkgFor(d.choices?.nuvio) }); toast("Opening on the TV"); } catch (e) { toast(e.message); } closeSheet(); });
   $("dv-remove").onclick = async () => { await invoke("device:remove", id); closeSheet(); await refreshInfo(); render(); };
   $("dv-lgundo")?.addEventListener("click", async () => {
     try { await invoke("lgroot:undo", { ip: d.ip }); toast("Home goes back to LG's screen. TV Home stays installed."); closeSheet(); } catch (e) { toast(e.message, 5000); }
@@ -1189,7 +1192,9 @@ async function startRename(targets, restart, label) {
 }
 
 // ---------------- Android home screen: looks, remote buttons, power-on app ----------------
-const APP_NAMES = { "com.nuvio.tv": "Nuvio", "space.nuvio.nativelegacy": "Nuvio Legacy", "com.teamsmart.videomanager.tv": "SmartTube", "com.google.android.youtube.tv": "YouTube", "com.plexapp.android": "Plex", "com.netflix.ninja": "Netflix" };
+const NUVIO_PKG = { "nuvio-official": "com.nuvio.tv", "nuvio-launcher": "com.nuvio.tv.launcher", "nuvio-reseq": "io.github.abbaskip.nuvioreseq", "nuvio-legacy-android": "space.nuvio.nativelegacy" };
+function nuvioPkgFor(choice, summary) { return NUVIO_PKG[choice] || summary?.installed?.nuvio?.[0] || "com.nuvio.tv"; }
+const APP_NAMES = { "com.nuvio.tv": "Nuvio", "com.nuvio.tv.launcher": "Nuvio TV Launcher", "io.github.abbaskip.nuvioreseq": "Nuvio ReSeq", "space.nuvio.nativelegacy": "Nuvio Legacy", "com.teamsmart.videomanager.tv": "SmartTube", "com.google.android.youtube.tv": "YouTube", "com.plexapp.android": "Plex", "com.netflix.ninja": "Netflix" };
 function appName(pkg) { return APP_NAMES[pkg] || (state.apps || []).find((a) => a.pkg === pkg)?.label || state.actions?.[pkg] || pkg; }
 function lookName(id) { return (state.looks || []).find((l) => l.id === id)?.name || (id ? id : ""); }
 async function ensureLooks() {
@@ -1256,7 +1261,7 @@ async function openButtonsSheet(d) {
   };
   const choose = (found) => {
     let press = "tap";
-    let target = d.choices?.nuvio === "nuvio-legacy-android" ? "space.nuvio.nativelegacy" : "com.nuvio.tv";
+    let target = d.nuvioPkg || nuvioPkgFor(d.choices?.nuvio);
     const targets = [...state.apps.map((a) => [a.pkg, a.label]), ...Object.entries(state.actions)];
     const drawChoose = () => {
       openSheet(`<h2>${esc(found.name)}</h2><p class="lede">What should it do?</p>
@@ -1296,7 +1301,7 @@ async function openSettings() {
   openSheet(`<h2>Settings</h2>
     <div class="group">
       ${toggle("set-auto", s.autoPrepare, "Prepare downloads when the app opens", "Fetches new Nuvio builds for your saved TVs ahead of time, so setup at the TV only uploads.")}
-      ${toggle("set-all", s.prepareAllPlatforms, "Keep every build on this phone", "About 600 MB. Handy for setting up other people's TVs with no internet at their place.")}
+      ${toggle("set-all", s.prepareAllPlatforms, "Keep every build on this phone", "About 1 GB. Handy for setting up other people's TVs with no internet at their place.")}
     </div>
     <div class="row"><button class="btn" id="prep-now">Prepare now</button><button class="btn" id="clear">Clear downloads (${mb} MB)</button></div>
     <h3>Horizon Home</h3><p class="small muted">Used when you pick Horizon as an Android TV home screen. Stored only on this phone and on the TVs you set up.</p>

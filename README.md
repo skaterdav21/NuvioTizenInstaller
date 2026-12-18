@@ -6,8 +6,8 @@ Phone app that sets up TVs and streaming boxes from Android: installs the best N
 |---|---|---|---|
 | Samsung (Tizen 4+) | Nuvio Legacy native TPK and/or Nuvio Basic WGT, signed for the TV | n/a | Settings checklist |
 | LG (webOS, Developer Mode) | Nuvio Legacy IPK | TV Home (generated per TV) | Settings checklist, Dev Mode kept alive |
-| NVIDIA Shield, Sony, onn, other Android/Google TV | Official or Legacy lite | Horizon Home or CleanYourTV launcher | Tested per-model lists + guards, optional NextDNS |
-| Fire TV | Official or Legacy lite | Locked by Amazon | Tested per-model lists + guards |
+| NVIDIA Shield, Sony, onn, other Android/Google TV | Official, Nuvio TV Launcher, Nuvio ReSeq or Legacy lite | Horizon Home or CleanYourTV launcher | Tested per-model lists + guards, optional NextDNS |
+| Fire TV | Official, Nuvio TV Launcher, Nuvio ReSeq or Legacy lite | Locked by Amazon | Tested per-model lists + guards |
 | Older Samsung (Orsay, 2011-2014) | Nuvio Lite widget + community Plex, via User App Sync | n/a | n/a |
 
 ## Layout
@@ -43,4 +43,4 @@ The IPA is unsigned; the sideloading tool signs it with your Apple ID. Sideloadl
 
 ## Credits
 
-Horizon home screen: [Horizon Home Kit](https://github.com/jyotiprakash101/horizon-home-kit) (MIT). Debloat lists and minimal home screen: [CleanYourTV](https://github.com/Gathin23/cleanyourtv) (MIT). Nuvio Legacy: [iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy). Nuvio: [NuvioMedia](https://github.com/NuvioMedia). Font: Archivo (OFL).
+Horizon home screen: [Horizon Home Kit](https://github.com/jyotiprakash101/horizon-home-kit) (MIT). Debloat lists and minimal home screen: [CleanYourTV](https://github.com/Gathin23/cleanyourtv) (MIT). Nuvio Legacy: [iqui27/nuvio-native-legacy](https://github.com/iqui27/nuvio-native-legacy). Nuvio with a Sports Hub: [Nuvio TV Launcher](https://github.com/Br0ck25/NuvioTVLauncher), [Nuvio ReSeq](https://github.com/abbaskip/Nuvio-ReSeq). Nuvio: [NuvioMedia](https://github.com/NuvioMedia). Font: Archivo (OFL).

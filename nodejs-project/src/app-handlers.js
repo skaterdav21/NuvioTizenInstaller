@@ -226,6 +226,10 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
     if (wantAll) {
       add("nuvio-official", "arm64", "Nuvio (64-bit)");
       add("nuvio-official", "armv7", "Nuvio (32-bit)");
+      add("nuvio-launcher", "arm64", "Nuvio TV Launcher (64-bit)");
+      add("nuvio-launcher", "armv7", "Nuvio TV Launcher (32-bit)");
+      add("nuvio-reseq", "arm64", "Nuvio ReSeq (64-bit)");
+      add("nuvio-reseq", "armv7", "Nuvio ReSeq (32-bit)");
       add("nuvio-legacy-android", "arm64", "Nuvio Legacy (64-bit)");
       add("nuvio-legacy-android", "armv7", "Nuvio Legacy (32-bit)");
       add("nuvio-legacy-lg", "default", "Nuvio for LG");

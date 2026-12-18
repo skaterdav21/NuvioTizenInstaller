@@ -1,3 +1,12 @@
+## 1.17.0
+
+- **Nuvio with a Sports Hub.** Two more choices under **Nuvio** for Android TV, Google TV, Shield, onn and Fire TV:
+  - **Nuvio TV Launcher** (Br0ck25): Sports Hub, Live TV guide, YouTube and Music.
+  - **Nuvio ReSeq** (abbaskip): Sports Hub, Live TV guide, recording and multiview.
+- Both install next to the official Nuvio, always from their latest stable release, in the 32-bit or 64-bit build the TV needs. Run setup again to update them.
+- The one you pick goes first in the dock, and **Open Nuvio**, remote buttons and **Open Nuvio when the TV turns on** use it.
+- Nuvio TV Launcher can also be a home screen. Installing it doesn't change yours: if Android drops your current Home, TV Setup puts it back.
+
 ## 1.16.0
 
 - **The CleanYourTV home screen, the way CleanYourTV sets it up.** Android TV, Google TV, Shield and onn boxes now get CleanYourTV's own look by default: pitch black, the Apple TV-style dock, the focused app's name over a glow in its colour, the greeting and the clock. TV Setup used to dress it up with its Nuvio Cinema look instead.
