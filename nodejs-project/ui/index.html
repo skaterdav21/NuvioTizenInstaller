@@ -630,7 +630,7 @@ function viewPlan() {
     const hz = state.info?.settings?.horizon || {};
     const canHome = !(s.sdk && s.sdk < 26);
     if (s.isFire) c.homeStyle = "clean";
-    const styleOptions = canHome && s.isFire ? radio("style", "clean", "clean", "Minimal (CleanYourTV)", "Your apps in a tidy grid with Nuvio first. Horizon Home isn't offered on Fire TV.", true) : canHome ? radio("style", "horizon", c.homeStyle, "Horizon Home", `Artwork backdrop, Nuvio's Continue Watching, a Live TV guide, memory and weather in the top bar. About 160 MB.${c.nuvio !== "nuvio-official" ? " Continue Watching needs the official Nuvio app." : ""}${!hz.tmdb ? " Add a TMDB key in Settings for artwork." : ""}`, rec.homeStyle === "horizon") +
+    const styleOptions = canHome && s.isFire ? radio("style", "clean", "clean", "Minimal (CleanYourTV)", "Your apps in a tidy grid with Nuvio first. Horizon Home isn't offered on Fire TV.", true) : canHome ? radio("style", "horizon", c.homeStyle, "Horizon Home", `Artwork backdrop, Nuvio's Continue Watching, a Live TV guide, memory and weather in the top bar. About 160 MB.${c.nuvio === "nuvio-launcher" || c.nuvio === "nuvio-legacy-android" ? " This Nuvio doesn't share Continue Watching; official Nuvio and Nuvio ReSeq do." : ""}${!hz.m3u ? " Add your IPTV playlist in Settings for your own channels in the guide." : ""}${!hz.tmdb ? " Add a TMDB key in Settings for artwork." : ""}`, rec.homeStyle === "horizon") +
       radio("style", "clean", c.homeStyle, "Minimal (CleanYourTV)", "Just your apps in a tidy grid with Nuvio first. Lightest on memory.", rec.homeStyle === "clean") : "";
     body += `<div class="group"><div class="head"><b>Home screen</b><span class="muted">no ads, Nuvio first</span></div>${styleOptions}${canHome ? `<div class="opt" style="padding-bottom:0"><span class="d">How it takes over Home</span></div>` : ""}${homeOptions}</div>`;
     if (canHome && c.homeStyle === "clean" && c.homeMode !== "none") {
@@ -1307,7 +1307,9 @@ async function openSettings() {
     <h3>Horizon Home</h3><p class="small muted">Used when you pick Horizon as an Android TV home screen. Stored only on this phone and on the TVs you set up.</p>
     <label class="field"><span>Name for the greeting</span><input type="text" id="hz-name" value="${esc(s.horizon?.name || "")}"></label>
     <label class="field"><span>TMDB API key (artwork). Free at <a class="link" href="https://www.themoviedb.org/settings/api">themoviedb.org</a></span><input type="text" id="hz-tmdb" autocomplete="off" value="${esc(s.horizon?.tmdb || "")}"></label>
-    <label class="field"><span>Live TV addon link (for the TV guide)</span><input type="text" id="hz-livetv" autocomplete="off" placeholder="https://…workers.dev/…" value="${esc(s.horizon?.livetv || "")}"></label>
+    <label class="field"><span>IPTV playlist link (M3U) for the TV guide. Use the same one as in Nuvio ReSeq</span><input type="text" id="hz-m3u" autocomplete="off" autocapitalize="off" placeholder="http://server:port/get.php?username=…&amp;password=…&amp;type=m3u_plus" value="${esc(s.horizon?.m3u || "")}"></label>
+    <label class="field"><span>IPTV guide link (XMLTV). Leave empty for Xtream logins or if the playlist names one</span><input type="text" id="hz-epg" autocomplete="off" autocapitalize="off" value="${esc(s.horizon?.epg || "")}"></label>
+    <label class="field"><span>Live TV addon link (optional, the kit's free channels)</span><input type="text" id="hz-livetv" autocomplete="off" placeholder="https://…workers.dev/…" value="${esc(s.horizon?.livetv || "")}"></label>
     <label class="field"><span>NextDNS profile ID (optional, ad blocking)</span><input type="text" id="hz-ndid" autocomplete="off" value="${esc(s.horizon?.nextdnsId || "")}"></label>
     <label class="field"><span>NextDNS API key (optional, "ads blocked today" counter)</span><input type="password" id="hz-ndkey" autocomplete="off" value="${esc(s.horizon?.nextdnsKey || "")}"></label>
     <h3>Look of this app</h3><div class="group">${toggle("set-oled", s.oledUi, "Pure black (OLED)", "True black backgrounds, easier on OLED phones at night.")}</div>
@@ -1331,10 +1333,10 @@ async function openSettings() {
     try { const r = await invoke("backup:import", await file.text()); await refreshInfo(); closeSheet(); render(); toast(`Restored ${r.devices} TV(s) and settings`); } catch (e) { toast(e.message, 5000); }
   };
   const saveHorizon = async () => {
-    state.info.settings = await invoke("settings:set", { horizon: { name: $("hz-name").value.trim(), tmdb: $("hz-tmdb").value.trim(), livetv: $("hz-livetv").value.trim(), nextdnsId: $("hz-ndid").value.trim(), nextdnsKey: $("hz-ndkey").value.trim() } });
+    state.info.settings = await invoke("settings:set", { horizon: { name: $("hz-name").value.trim(), tmdb: $("hz-tmdb").value.trim(), livetv: $("hz-livetv").value.trim(), m3u: $("hz-m3u").value.trim(), epg: $("hz-epg").value.trim(), nextdnsId: $("hz-ndid").value.trim(), nextdnsKey: $("hz-ndkey").value.trim() } });
     toast("Saved");
   };
-  ["hz-name", "hz-tmdb", "hz-livetv", "hz-ndid", "hz-ndkey"].forEach((id) => $(id).addEventListener("change", saveHorizon));
+  ["hz-name", "hz-tmdb", "hz-livetv", "hz-m3u", "hz-epg", "hz-ndid", "hz-ndkey"].forEach((id) => $(id).addEventListener("change", saveHorizon));
   $("guide-open").onclick = () => { closeSheet(); go("guide"); };
   $("update-check").onclick = async () => { const el = $("update-check"); el.disabled = true; const r = await checkForUpdate(true); closeSheet(); if (r) openUpdateSheet(r); };
   $("prep-now").onclick = () => { closeSheet(); prepare(true); };

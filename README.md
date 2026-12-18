@@ -23,6 +23,7 @@ Phone app that sets up TVs and streaming boxes from Android: installs the best N
 - `nodejs-project/tizen/nuvio_basic/` Nuvio Basic, the ES5 Tizen web app (AVPlay). `core.js` ranks sources and picks the next episode; `src/platforms/nuvio-basic.js` builds the WGT with the user's addons. `tests/run-nuvio-basic-ui.js` drives it in headless Chrome against a mock addon (local only: needs Playwright and test videos).
 - `orsay/` Orsay Relay (Cloudflare Worker, always-on relay) and Orsay Bridge (PC fallback for the port-80 sync).
 - `ios/` the iPad/iPhone shell (Swift, WKWebView + nodejs-mobile for iOS), generated with XcodeGen from `ios/project.yml`. CI builds it on macOS as an unsigned IPA with the same `nodejs-project/`.
+- `launcher/patches/` and `launcher/horizon-patches/` our changes to the CleanYourTV launcher and Horizon Home, applied by CI. Horizon's add Nuvio ReSeq support and an IPTV playlist (M3U + XMLTV, `Iptv.java`) to its TV guide.
 - `tests/` mock Android TV (real ADB framing and RSA auth), mock LG TV (SSH/SFTP), end-to-end tests.
 
 ## Releasing

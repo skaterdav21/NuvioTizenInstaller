@@ -1,3 +1,10 @@
+## 1.18.0
+
+- **Horizon Home works with Nuvio ReSeq.** Horizon used to know only the official Nuvio. Now it uses the Nuvio you pick in setup: **Continue watching** comes from ReSeq and resumes in ReSeq, titles on the streaming pages open there, and it goes first among your apps. Switch any time on the TV: Horizon settings → **Nuvio app**.
+- **Your IPTV in Horizon's TV guide.** Put your playlist link (M3U or Xtream) in **Settings → Horizon Home**, the same one you use in ReSeq, then run setup on the TV. The guide opens on **My IPTV** with your channels, groups, logos and listings. The kit's free channels are still there under the country menu.
+- With two Nuvios on one TV, Continue watching no longer shows every title twice.
+- Nuvio TV Launcher and Nuvio Legacy don't share their Continue watching with other apps, so pick ReSeq or official Nuvio for that row.
+
 ## 1.17.0
 
 - **Nuvio with a Sports Hub.** Two more choices under **Nuvio** for Android TV, Google TV, Shield, onn and Fire TV:

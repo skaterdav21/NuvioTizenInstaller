@@ -25,6 +25,7 @@ function fakeApk(dir, name, pkg) {
   android.init(tmp);
   fakeApk(path.join(tmp, "bundled"), "horizon.apk", "com.horizon.home");
   fakeApk(path.join(tmp, "bundled"), "tvhome.apk", "com.gathin.tvhome");
+  fakeApk(path.join(tmp, "packages", "abbaskip__Nuvio-ReSeq", "v2.1.1"), "Nuvio-ReSeq-v2.1.1-arm64-v8a.apk", "io.github.abbaskip.nuvioreseq");
   global.fetch = async () => { throw new Error("offline"); };
   tv.settings.private_dns_mode = "off";
   const { server, state } = await mock.start({ port: 25557, maxdata: 4096, shell });
@@ -36,8 +37,8 @@ function fakeApk(dir, name, pkg) {
   const updates = [];
   jobs.setBroadcaster((channel, payload) => { if (channel === "job:update") updates.push(payload); });
   const choices = {
-    nuvio: "skip", homeStyle: "horizon", homeMode: "redirect", debloat: [], speed: false, dnsBlock: true,
-    horizon: { name: "Dave", tmdb: "tmdbKEY123", livetv: "https://my-livetv.example.workers.dev/abc/manifest.json", nextdnsId: "ab12cd", nextdnsKey: "" }
+    nuvio: "nuvio-reseq", homeStyle: "horizon", homeMode: "redirect", debloat: [], speed: false, dnsBlock: true,
+    horizon: { name: "Dave", tmdb: "tmdbKEY123", livetv: "https://my-livetv.example.workers.dev/abc/manifest.json", m3u: "http://tv.test:8080/get.php?username=d&password=it's&type=m3u_plus", epg: "", nextdnsId: "ab12cd", nextdnsKey: "" }
   };
   const job = jobs.createJob("Horizon", android.stepsFor(choices));
   const result = await android.run({ ip, profile: "shield", choices }, job);
@@ -51,6 +52,15 @@ function fakeApk(dir, name, pkg) {
   const start = state.commands.find((c) => c.includes("am start -n com.horizon.home/.HomeActivity"));
   assert.ok(start.includes("--es tmdb 'tmdbKEY123'") && start.includes("--es name 'Dave'"), "settings passed as extras");
   assert.ok(start.includes("--es livetv 'https://my-livetv.example.workers.dev/abc'"), "Live TV link without /manifest.json");
+  assert.ok(start.includes("--es nuvio 'io.github.abbaskip.nuvioreseq'"), "Horizon told to use ReSeq");
+  assert.ok(start.includes("--es m3u 'http://tv.test:8080/get.php?username=d&password=it'\\''s&type=m3u_plus'") && start.includes("--es epg ''"), "IPTV playlist passed, safely quoted");
+  // Later, "keep the installed one" still means ReSeq, even with official Nuvio there too.
+  tv.installed.add("com.nuvio.tv");
+  const again = { nuvio: "skip", homeStyle: "horizon", homeMode: "redirect", debloat: [], horizon: {} };
+  const job2 = jobs.createJob("Again", android.stepsFor(again));
+  await android.run({ ip, profile: "shield", choices: again }, job2); job2.finish({});
+  const start2 = state.commands.filter((c) => c.includes("am start -n com.horizon.home/.HomeActivity")).pop();
+  assert.ok(start2.includes("--es nuvio 'io.github.abbaskip.nuvioreseq'") && start2.includes("--es m3u ''"), "ReSeq kept, removed playlist cleared");
   assert.ok(state.commands.some((c) => c.includes("pm grant com.horizon.home com.android.providers.tv.permission.READ_EPG_DATA")), "guide permission granted");
   assert.strictEqual(tv.settings.private_dns_specifier, "ab12cd.dns.nextdns.io");
   assert.strictEqual(tv.settings.private_dns_mode, "hostname");

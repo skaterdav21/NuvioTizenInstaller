@@ -118,9 +118,10 @@ function fireOsLabel(info) {
 const NUVIO_IDS = ["nuvio-official", "nuvio-launcher", "nuvio-reseq", "nuvio-legacy-android"];
 const NUVIO_PKGS = NUVIO_IDS.map((id) => assets.CATALOG[id].package);
 
-// The Nuvio this TV uses: the one picked in setup, else whichever is installed.
-function nuvioPackage(choices, device) {
+// The Nuvio this TV uses: the one picked in setup, else the one picked last time, else whichever is installed.
+function nuvioPackage(choices, device, previous = "") {
   if (NUVIO_IDS.includes(choices?.nuvio)) return assets.CATALOG[choices.nuvio].package;
+  if (NUVIO_PKGS.includes(previous) && device?.packages?.has(previous)) return previous;
   return NUVIO_PKGS.find((pkg) => device?.packages?.has(pkg)) || NUVIO_PKGS[0];
 }
 
@@ -394,9 +395,9 @@ async function setupHorizon(adb, job, step, device, choices, deviceKey, extras) 
       job.log(`Home went to ${now || "nothing"} with ${stock} off, so it was turned back on. Horizon still opens from the Home button.`);
     }
   }
-  const args = Object.entries(extras).filter(([, value]) => value).map(([key, value]) => `--es ${key} ${shellQuote(value)}`).join(" ");
+  const args = Object.entries(extras).filter(([key, value]) => value || key === "m3u" || key === "epg").map(([key, value]) => `--es ${key} ${shellQuote(value)}`).join(" ");
   await adb.shell(`cmd package compile -m speed -f ${HORIZON.pkg} >/dev/null 2>&1; am start -n ${HORIZON.activity} ${args} >/dev/null 2>&1; true`, 300000);
-  const missing = [!extras.tmdb && "TMDB key (artwork)", !extras.livetv && "Live TV link (guide)"].filter(Boolean);
+  const missing = [!extras.tmdb && "TMDB key (artwork)", !extras.m3u && !extras.livetv && "IPTV playlist (TV guide)"].filter(Boolean);
   if (missing.length) job.log(`Horizon works now; add your ${missing.join(" and ")} in TV Setup's Settings and run setup again to fill in the rest.`);
   return note;
 }
@@ -424,6 +425,7 @@ async function run({ ip, profile, choices }, job) {
   let adb;
   let device;
   let deviceKey;
+  let nuvioPkg;
   const installedPackages = [];
 
   await job.run("connect", async (step) => {
@@ -432,6 +434,7 @@ async function run({ ip, profile, choices }, job) {
     });
     device = await readDevice(adb);
     deviceKey = `android-${device.serial || ip}`;
+    nuvioPkg = nuvioPackage(choices, device, (await store.getDevice(deviceKey))?.nuvioPkg);
     return `${device.manufacturer} ${device.model}, ${device.os}`;
   });
 
@@ -473,6 +476,9 @@ async function run({ ip, profile, choices }, job) {
     const dockApps = defaultDock(choices, device);
     await job.run("home", (step) => choices.homeStyle === "horizon" && !device.isFire
       ? setupHorizon(adb, job, step, device, choices, deviceKey, {
+        nuvio: nuvioPkg,
+        m3u: choices.horizon?.m3u || "",
+        epg: choices.horizon?.epg || "",
         name: choices.horizon?.name || "",
         tmdb: choices.horizon?.tmdb || "",
         livetv: (choices.horizon?.livetv || "").replace(/\/manifest\.json$/, ""),
@@ -529,7 +535,7 @@ async function run({ ip, profile, choices }, job) {
 
   await job.run("finish", async () => {
     await adb.shell(`am start -a android.intent.action.MAIN -c android.intent.category.HOME >/dev/null 2>&1; true`);
-    await store.saveDevice({ id: deviceKey, platform: "android", profile, ip, name: `${device.manufacturer} ${device.model}`.trim(), model: device.model, serial: device.serial, lastSetup: Date.now(), nuvioPkg: nuvioPackage(choices, device), choices: { ...choices, debloat: undefined } });
+    await store.saveDevice({ id: deviceKey, platform: "android", profile, ip, name: `${device.manufacturer} ${device.model}`.trim(), model: device.model, serial: device.serial, lastSetup: Date.now(), nuvioPkg, choices: { ...choices, debloat: undefined } });
     return "The TV is back on its home screen";
   });
   return { deviceKey };

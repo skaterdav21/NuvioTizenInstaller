@@ -64,7 +64,7 @@ const defaultSettings = {
   autoPrepare: true,
   prepareAllPlatforms: false,
   lgAutoExtend: true,
-  horizon: { name: "", tmdb: "", livetv: "", nextdnsId: "", nextdnsKey: "" }
+  horizon: { name: "", tmdb: "", livetv: "", m3u: "", epg: "", nextdnsId: "", nextdnsKey: "" }
 };
 
 async function getSettings() {

@@ -118,7 +118,12 @@ jobs:
           git remote add origin https://github.com/jyotiprakash101/horizon-home-kit
           git fetch -q --depth 1 origin "$HORIZON_COMMIT"
           git checkout -q FETCH_HEAD
+          # TV Setup's Horizon patches: works with Nuvio ReSeq, and your own IPTV playlist in the guide.
+          for p in ../launcher/horizon-patches/*.patch; do git apply --verbose "$p"; done
           cd launcher
+          mkdir -p "$RUNNER_TEMP/iptv"
+          javac -nowarn -d "$RUNNER_TEMP/iptv" src/com/horizon/home/Iptv.java ../../tests/horizon/com/horizon/home/IptvTest.java
+          java -Xmx256m -cp "$RUNNER_TEMP/iptv" com.horizon.home.IptvTest
           env -u KEYSTORE_PASS -u KEYSTORE ANDROID_HOME="$ANDROID_HOME" bash build.sh
           java -jar "$RUNNER_TEMP/uber.jar" -a build/HorizonHome.apk -o out --allowResign \
             --ks "$RUNNER_TEMP/signing.jks" --ksAlias nuviotizen --ksPass "$OUR_SIGN_PASS" --ksKeyPass "$OUR_SIGN_PASS"

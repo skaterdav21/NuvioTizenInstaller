@@ -1,0 +1,751 @@
+diff --git a/launcher/src/com/horizon/home/Apps.java b/launcher/src/com/horizon/home/Apps.java
+index 36c2c55..d5904f1 100644
+--- a/launcher/src/com/horizon/home/Apps.java
++++ b/launcher/src/com/horizon/home/Apps.java
+@@ -42,13 +42,13 @@ final class Apps {
+     private static final Set<String> HIDDEN = new HashSet<>();
+     /** Default order before the launcher has learned what you use. */
+     static final String[] SEED = {
+-            "com.nuvio.tv", "com.google.android.youtube.tv", "com.amazon.amazonvideo.livingroom",
++            "com.nuvio.tv", "io.github.abbaskip.nuvioreseq", "com.nuvio.tv.launcher", "com.google.android.youtube.tv", "com.amazon.amazonvideo.livingroom",
+             "in.startv.hotstar", "com.crunchyroll.crunchyroid", "com.stremio.one", "com.fancode.tv",
+             "com.google.android.youtube.tvmusic", "com.nvidia.geforcenow", "com.redphx.betterxc",
+             "net.gtvbox.videoplayer", "com.google.android.videos"};
+ 
+     static {
+-        String[] watch = {"com.nuvio.tv", "com.google.android.youtube.tv", "com.amazon.amazonvideo.livingroom",
++        String[] watch = {"com.nuvio.tv", "io.github.abbaskip.nuvioreseq", "com.nuvio.tv.launcher", "space.nuvio.nativelegacy", "com.google.android.youtube.tv", "com.amazon.amazonvideo.livingroom",
+                 "in.startv.hotstar", "com.crunchyroll.crunchyroid", "com.fancode.tv", "com.stremio.one",
+                 "com.google.android.videos", "com.ted.android.tv", "net.gtvbox.videoplayer", "com.netflix.ninja",
+                 "com.graymatrix.did", "com.sonyliv", "com.jio.jioplay.tv", "com.disney.disneyplus",
+diff --git a/launcher/src/com/horizon/home/GuideActivity.java b/launcher/src/com/horizon/home/GuideActivity.java
+index 567d89b..236175b 100644
+--- a/launcher/src/com/horizon/home/GuideActivity.java
++++ b/launcher/src/com/horizon/home/GuideActivity.java
+@@ -69,6 +69,25 @@ public class GuideActivity extends Activity {
+     static final String DEFAULT_SRC = "";
+     static final String RAW = "https://raw.githubusercontent.com/jyotiprakash101/nuvio-livetv/data/";
+ 
++    // TV Setup: your own IPTV playlist, shown as a "country" of its own at the top of the list.
++    static final String P_M3U = "iptv_m3u", P_EPG = "iptv_epg", MINE = "my";
++    private static final long PLAYLIST_AGE = 6 * 3600_000L, EPG_AGE = 8 * 3600_000L;
++    private String loadedM3u;
++
++    static boolean hasPlaylist(Context c) { return !U.prefs(c).getString(P_M3U, "").isEmpty(); }
++
++    static void setPlaylist(Context c, String m3u, String epg) {
++        SharedPreferences p = U.prefs(c);
++        if (!m3u.equals(p.getString(P_M3U, "")) || !epg.equals(p.getString(P_EPG, ""))) {
++            File[] old = c.getCacheDir().listFiles((d, n) -> n.startsWith("iptv_"));
++            if (old != null) for (File f : old) f.delete();
++        }
++        SharedPreferences.Editor e = p.edit().putString(P_M3U, m3u).putString(P_EPG, epg);
++        if (m3u.isEmpty()) { if (MINE.equals(p.getString(P_CC, "in"))) e.putString(P_CC, "in"); }
++        else if (!m3u.equals(p.getString(P_M3U, ""))) e.putString(P_CC, MINE);
++        e.apply();
++    }
++
+     static String src(Context c) { return U.prefs(c).getString(P_SRC, DEFAULT_SRC); }
+ 
+     // ------------------------------------------------------------------ data
+@@ -93,7 +112,7 @@ public class GuideActivity extends Activity {
+     private Set<String> favs = new HashSet<>();
+     private String cat = "news", lang = "hin", country = "in", srcF = "working";
+     private final Map<String, String[]> countries = new LinkedHashMap<>(); // cc -> {flag, name, channels, guide}
+-    private int loadToken;
++    private volatile int loadToken;
+     static final Map<String, String> LANGS = new LinkedHashMap<>();
+     static {
+         String[] l = {"hin","Hindi","eng","English","ben","Bengali","tam","Tamil","tel","Telugu","mar","Marathi","kan","Kannada",
+@@ -143,6 +162,8 @@ public class GuideActivity extends Activity {
+         favs = new HashSet<>(prefs.getStringSet(P_FAV, new HashSet<>()));
+         country = prefs.getString(P_CC, "in");
+         srcF = prefs.getString(P_SRC_F, "working");
++        loadedM3u = prefs.getString(P_M3U, "") + " " + prefs.getString(P_EPG, "");
++        if (hasPlaylist(this)) countries.put(MINE, new String[] {"★", "My IPTV", "", "0"});
+         loadFilters();
+         build();
+         handle(getIntent());
+@@ -152,6 +173,7 @@ public class GuideActivity extends Activity {
+     @Override
+     protected void onNewIntent(Intent i) {
+         super.onNewIntent(i);
++        if (!(prefs.getString(P_M3U, "") + " " + prefs.getString(P_EPG, "")).equals(loadedM3u)) { recreate(); return; }
+         handle(i);
+         if (!all.isEmpty()) { applyGroup(); focusPending(); }
+     }
+@@ -399,7 +421,7 @@ public class GuideActivity extends Activity {
+ 
+     private void loadFilters() {
+         String defLang = "in".equals(country) ? "hin" : ("us".equals(country) || "uk".equals(country) || "ca".equals(country) || "au".equals(country) ? "eng" : "all");
+-        cat = prefs.getString(P_CAT + "_" + country, "news");
++        cat = prefs.getString(P_CAT + "_" + country, MINE.equals(country) ? "all" : "news");
+         lang = prefs.getString(P_LANG + "_" + country, defLang);
+     }
+ 
+@@ -408,14 +430,16 @@ public class GuideActivity extends Activity {
+         final int token = ++loadToken;
+         U.IO.execute(() -> {
+             File fc = cacheFile("c_" + cc), fn = cacheFile("now_" + cc);
+-            try {
++            boolean mine = MINE.equals(cc);
++            if (mine) U.IO.execute(() -> { synchronized (Iptv.class) { loadMine(token); } });
++            if (!mine) try {
+                 if (fc.exists()) {
+                     final String c1 = new String(Files.readAllBytes(fc.toPath()), StandardCharsets.UTF_8);
+                     final String n1 = fn.exists() ? new String(Files.readAllBytes(fn.toPath()), StandardCharsets.UTF_8) : null;
+                     U.MAIN.post(() -> { if (token == loadToken) apply(cc, c1, n1); });
+                 }
+             } catch (Exception ignored) {}
+-            try {
++            if (!mine) try {
+                 final String c2 = Http.get(RAW + "c/" + cc + ".json");
+                 final String n2 = Http.get(RAW + "now/" + cc + ".json");
+                 write(fc, c2); write(fn, n2);
+@@ -424,7 +448,7 @@ public class GuideActivity extends Activity {
+                 Log.w(TAG, "load failed", e);
+                 U.MAIN.post(() -> { if (token == loadToken && all.isEmpty()) iTitle.setText("Couldn't load channels. Check the internet connection."); });
+             }
+-            if (countries.isEmpty()) {
++            if (countries.size() < 2) {
+                 try {
+                     JSONObject o = new JSONObject(Http.get(RAW + "countries.json"));
+                     final Map<String, String[]> m = new LinkedHashMap<>();
+@@ -449,6 +473,99 @@ public class GuideActivity extends Activity {
+         });
+     }
+ 
++    // ------------------------------------------------------------------ your own playlist
++
++    private static boolean fresh(File f, long age) { return f.exists() && System.currentTimeMillis() - f.lastModified() < age; }
++
++    private File mineFile(String kind, String url) { return new File(getCacheDir(), "iptv_" + kind + "_" + Integer.toHexString(url.hashCode()) + ".gz"); }
++
++    /** Runs off the main thread: channels first (from the last copy when there is one), then the guide. */
++    private void loadMine(final int token) {
++        if (token != loadToken || isDestroyed()) return;
++        String url = prefs.getString(P_M3U, "");
++        File f = mineFile("m3u", url);
++        Iptv.Playlist p = null;
++        try { if (f.exists()) { p = Iptv.readPlaylist(f, url); showMine(token, p); } } catch (Exception e) { Log.w(TAG, "saved playlist", e); }
++        if (p == null || p.channels.isEmpty() || !fresh(f, PLAYLIST_AGE)) {
++            try {
++                Iptv.download(url, f);
++                Iptv.Playlist n = Iptv.readPlaylist(f, url);
++                if (!n.channels.isEmpty()) { p = n; showMine(token, p); }
++                else f.delete();
++            } catch (Exception e) {
++                Log.w(TAG, "playlist: " + e.getClass().getSimpleName()); // the message can hold the login
++            }
++        }
++        if (p == null || p.channels.isEmpty()) {
++            U.MAIN.post(() -> { if (token == loadToken && all.isEmpty()) {
++                iTitle.setText("Couldn't load your IPTV playlist");
++                iMeta.setText("Check the playlist link in TV Setup, or pick a country at the top");
++            } });
++            return;
++        }
++        String epg = prefs.getString(P_EPG, "");
++        if (epg.isEmpty()) epg = p.epgUrl;
++        if (epg == null || epg.isEmpty()) return;
++        File g = mineFile("epg", epg);
++        boolean shown = g.exists() && guideMine(token, p, g);
++        if (shown && fresh(g, EPG_AGE)) return;
++        try { Iptv.download(epg, g); } catch (Exception e) { Log.w(TAG, "guide: " + e.getClass().getSimpleName()); return; }
++        guideMine(token, p, g);
++    }
++
++    private boolean guideMine(int token, Iptv.Playlist p, File g) {
++        long now = System.currentTimeMillis() / 1000;
++        int found = 0;
++        for (Iptv.Channel c : p.channels) c.progs.clear();
++        try (java.io.InputStream in = Iptv.open(g)) {
++            // Big playlists get a shorter guide, so it fits in a small TV box's memory.
++            found = Iptv.fillGuide(in, p.channels, now - 3600, now + (p.channels.size() > 1500 ? 12 : 30) * 3600L);
++        } catch (Exception | OutOfMemoryError e) {
++            Log.w(TAG, "guide: " + e.getClass().getSimpleName());
++            for (Iptv.Channel c : p.channels) if (!c.progs.isEmpty()) found++;
++        }
++        if (found > 0) showMine(token, p);
++        return found > 0;
++    }
++
++    private void showMine(final int token, Iptv.Playlist p) {
++        final List<Ch> list = new ArrayList<>();
++        int guides = 0;
++        for (Iptv.Channel c : p.channels) {
++            Ch o = new Ch();
++            o.cc = MINE; o.id = c.id; o.name = c.name; o.logo = c.logo;
++            o.cats = new String[] {c.group}; o.srcs = new String[0];
++            o.works = true; o.full = true; o.num = list.size() + 1;
++            o.streams = new JSONArray();
++            for (Iptv.Stream s : c.streams) {
++                try { o.streams.put(new JSONObject().put("u", s.url).putOpt("a", s.agent).putOpt("r", s.referer)); } catch (Exception ignored) {}
++            }
++            for (Iptv.Prog q : c.progs) {
++                Prog x = new Prog();
++                x.s = q.s; x.e = q.e; x.t = q.t; x.sub = q.sub; x.desc = q.desc; x.cat = q.cat; x.img = q.img;
++                o.progs.add(x);
++            }
++            o.guide = !o.progs.isEmpty();
++            if (o.guide) guides++;
++            list.add(o);
++        }
++        final String[] row = {"★", "My IPTV", String.valueOf(list.size()), String.valueOf(guides)};
++        U.MAIN.post(() -> {
++            if (token != loadToken || !MINE.equals(country)) return;
++            countries.put(MINE, row);
++            Ch keep = grid.sel();
++            String live = playing != null ? playing.key() : null;
++            all.clear();
++            all.addAll(list);
++            for (Ch c : all) if (c.key().equals(live)) playing = c; // keep playing through the refresh
++            if (pendingCh == null && keep != null) pendingCh = keep.key();
++            if (pendingCh == null) { pendingCh = prefs.getString(P_LAST, null); softPending = true; }
++            srcF = "all";
++            applyGroup();
++            focusPending();
++        });
++    }
++
+     private static void write(File f, String s) {
+         try (FileOutputStream o = new FileOutputStream(f)) { o.write(s.getBytes(StandardCharsets.UTF_8)); } catch (Exception ignored) {}
+     }
+@@ -786,7 +903,8 @@ public class GuideActivity extends Activity {
+             grid.invalidate();
+         });
+         menuItem("▶  Watch full screen", () -> watch(c));
+-        menuItem("◆  Open in Nuvio", () -> openInNuvio(c));
++        if (MINE.equals(c.cc)) menuItem("◆  Open " + U.nuvioName(), () -> { stopVideo(); Apps.launchPackage(this, U.NUVIO); });
++        else menuItem("◆  Open in Nuvio", () -> openInNuvio(c));
+         menuItem("☰  Category", () -> { focusChips(); openDrop(chipCat); });
+         menuItem("文  Language", () -> { focusChips(); chipLang.requestFocus(); openDrop(chipLang); });
+         if (c.streams != null && c.streams.length() > 1)
+@@ -848,7 +966,9 @@ public class GuideActivity extends Activity {
+         // Android's built-in player starts HLS on the lowest quality and rarely steps up,
+         // so pick the sharpest variant (up to 1080p) ourselves and play that directly.
+         U.IO.execute(() -> {
+-            String[] best = bestVariant(url, h);
++            // A raw stream has no variants, and looking would use up the one connection many IPTV accounts allow.
++            boolean raw = MINE.equals(c.cc) && !url.toLowerCase(Locale.ROOT).contains(".m3u8");
++            String[] best = raw ? new String[] {url, null} : bestVariant(url, h);
+             U.MAIN.post(() -> {
+                 if (token != playToken || isFinishing()) return;
+                 playingQuality = best[1];
+diff --git a/launcher/src/com/horizon/home/HomeActivity.java b/launcher/src/com/horizon/home/HomeActivity.java
+index f424473..d198317 100644
+--- a/launcher/src/com/horizon/home/HomeActivity.java
++++ b/launcher/src/com/horizon/home/HomeActivity.java
+@@ -161,6 +161,9 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
+     @Override protected void onResume() {
+         super.onResume();
+         lastInput = System.currentTimeMillis();
++        String was = U.NUVIO;
++        U.pickNuvio(this); // it may have been installed, removed or switched meanwhile
++        if (!was.equals(U.NUVIO)) { nuvioAt = 0; loadApps(); }
+         if (System.currentTimeMillis() - nuvioAt > 45000) loadNuvio();
+     }
+ 
+@@ -257,6 +260,14 @@ public class HomeActivity extends Activity implements SharedPreferences.OnShared
+         if (tk != null) U.prefs(this).edit().putString("tmdb_key", tk.trim()).apply();
+         String nm = i.getStringExtra("name");
+         if (nm != null) U.prefs(this).edit().putString(U.P_NAME, nm.trim()).apply();
++        String nv = i.getStringExtra("nuvio");
++        if (nv != null && U.isNuvio(nv.trim())) {
++            U.prefs(this).edit().putString(U.P_NUVIO, nv.trim()).apply();
++            U.pickNuvio(this);
++            nuvioAt = 0; // reload Continue watching from it when Home shows
++        }
++        String m3u = i.getStringExtra("m3u"), epg = i.getStringExtra("epg"); // your own IPTV playlist and guide
++        if (m3u != null) GuideActivity.setPlaylist(this, m3u.trim(), epg != null ? epg.trim() : "");
+         String lt = i.getStringExtra("livetv");   // your Live TV addon link (without /manifest.json)
+         if (lt != null) U.prefs(this).edit().putString(GuideActivity.P_SRC, lt.trim().replaceAll("/manifest\\.json$", "")).apply();
+     }
+diff --git a/launcher/src/com/horizon/home/Iptv.java b/launcher/src/com/horizon/home/Iptv.java
+new file mode 100644
+index 0000000..2212e0c
+--- /dev/null
++++ b/launcher/src/com/horizon/home/Iptv.java
+@@ -0,0 +1,355 @@
++package com.horizon.home;
++
++import org.xml.sax.Attributes;
++import org.xml.sax.helpers.DefaultHandler;
++
++import java.io.BufferedInputStream;
++import java.io.BufferedReader;
++import java.io.File;
++import java.io.FileInputStream;
++import java.io.FileOutputStream;
++import java.io.InputStream;
++import java.io.InputStreamReader;
++import java.io.OutputStream;
++import java.io.StringReader;
++import java.net.HttpURLConnection;
++import java.net.URL;
++import java.nio.charset.StandardCharsets;
++import java.util.ArrayList;
++import java.util.Collections;
++import java.util.HashMap;
++import java.util.List;
++import java.util.Locale;
++import java.util.Map;
++import java.util.regex.Matcher;
++import java.util.regex.Pattern;
++import java.util.zip.GZIPInputStream;
++import java.util.zip.GZIPOutputStream;
++
++import javax.xml.parsers.SAXParserFactory;
++
++/**
++ * TV Setup: your own IPTV playlist (M3U) and guide (XMLTV) for the Live TV guide, the same two
++ * links you give Nuvio ReSeq or any IPTV player. Plain Java only, so it can be tested off the TV.
++ */
++final class Iptv {
++    static final class Stream { String url, agent, referer; }
++
++    static final class Prog { long s, e; String t, sub, desc, cat, img; }
++
++    static final class Channel {
++        String id, tvgId, name, group, logo;
++        final List<Stream> streams = new ArrayList<>();
++        final List<Prog> progs = new ArrayList<>();
++    }
++
++    static final class Playlist {
++        final List<Channel> channels = new ArrayList<>();
++        String epgUrl;
++    }
++
++    private static final Pattern ATTR = Pattern.compile("([A-Za-z0-9_-]+)=\"([^\"]*)\"");
++    private static final int MAX_DESC = 400;
++
++    private Iptv() {}
++
++    // ------------------------------------------------------------------ playlist
++
++    static Playlist parseM3u(BufferedReader in, String playlistUrl) throws Exception {
++        Playlist p = new Playlist();
++        Map<String, Integer> ids = new HashMap<>();
++        String[] login = xtreamLogin(playlistUrl);
++        Channel c = null;
++        String agent = null, referer = null, group = null, line;
++        while ((line = in.readLine()) != null) {
++            line = line.trim();
++            if (line.startsWith("\uFEFF")) line = line.substring(1);
++            if (line.isEmpty()) continue;
++            if (line.startsWith("#EXTM3U")) {
++                Map<String, String> a = attrs(line);
++                String e = a.containsKey("x-tvg-url") ? a.get("x-tvg-url") : a.get("url-tvg");
++                if (e != null && !e.trim().isEmpty()) p.epgUrl = e.split(",")[0].trim();
++            } else if (line.startsWith("#EXTINF")) {
++                Map<String, String> a = attrs(line);
++                c = new Channel();
++                c.name = title(line);
++                if (c.name.isEmpty()) c.name = a.containsKey("tvg-name") ? a.get("tvg-name") : "Channel";
++                c.tvgId = blank(a.get("tvg-id"));
++                c.logo = blank(a.get("tvg-logo"));
++                c.group = blank(a.get("group-title"));
++                agent = blank(a.get("user-agent")); referer = null; group = null;
++            } else if (line.startsWith("#EXTGRP:")) {
++                group = blank(line.substring(8));
++            } else if (line.startsWith("#EXTVLCOPT:")) {
++                String o = line.substring(11);
++                if (o.startsWith("http-user-agent=")) agent = blank(o.substring(16));
++                else if (o.startsWith("http-referrer=")) referer = blank(o.substring(14));
++            } else if (!line.startsWith("#") && c != null) {
++                String url = line;
++                int bar = url.indexOf('|');
++                if (bar > 0) {
++                    for (String kv : url.substring(bar + 1).split("&")) {
++                        int eq = kv.indexOf('=');
++                        if (eq < 0) continue;
++                        String k = kv.substring(0, eq), v = decode(kv.substring(eq + 1));
++                        if (k.equalsIgnoreCase("user-agent")) agent = v;
++                        else if (k.equalsIgnoreCase("referer") || k.equalsIgnoreCase("referrer")) referer = v;
++                    }
++                    url = url.substring(0, bar);
++                }
++                if (!isVod(url)) {
++                    if (c.group == null) c.group = group != null ? group : "Other";
++                    // Xtream servers offer HLS for every live channel, which Android's player handles best.
++                    String hls = xtreamHls(url, login);
++                    if (hls != null) c.streams.add(stream(hls, agent, referer));
++                    c.streams.add(stream(url, agent, referer));
++                    String id = (c.tvgId != null ? c.tvgId : "") + "|" + c.name;
++                    Integer n = ids.get(id);
++                    ids.put(id, n == null ? 1 : n + 1);
++                    c.id = n == null ? id : id + "#" + (n + 1);
++                    p.channels.add(c);
++                }
++                c = null;
++            }
++        }
++        if (p.epgUrl == null && login != null) {
++            p.epgUrl = login[0] + "/xmltv.php?username=" + login[1] + "&password=" + login[2];
++        }
++        return p;
++    }
++
++    private static Stream stream(String url, String agent, String referer) {
++        Stream s = new Stream();
++        s.url = url; s.agent = agent; s.referer = referer;
++        return s;
++    }
++
++    private static Map<String, String> attrs(String line) {
++        Map<String, String> m = new HashMap<>();
++        Matcher x = ATTR.matcher(line);
++        while (x.find()) m.put(x.group(1).toLowerCase(Locale.ROOT), x.group(2).trim());
++        return m;
++    }
++
++    /** The text after the first comma outside quotes (names may hold commas themselves). */
++    private static String title(String line) {
++        boolean q = false;
++        for (int i = 0; i < line.length(); i++) {
++            char ch = line.charAt(i);
++            if (ch == '"') q = !q;
++            else if (ch == ',' && !q) return line.substring(i + 1).trim();
++        }
++        int i = line.lastIndexOf(',');
++        return i < 0 ? "" : line.substring(i + 1).trim();
++    }
++
++    private static boolean isVod(String url) {
++        String u = url.toLowerCase(Locale.ROOT);
++        int q = u.indexOf('?');
++        if (q > 0) u = u.substring(0, q);
++        return u.contains("/movie/") || u.contains("/series/") || u.endsWith(".mp4") || u.endsWith(".mkv") || u.endsWith(".avi");
++    }
++
++    /** {server, username, password} (still URL-encoded) from an Xtream get.php link, else null. */
++    static String[] xtreamLogin(String url) {
++        if (url == null) return null;
++        int at = url.indexOf("/get.php?");
++        if (at < 0) return null;
++        String user = null, pass = null;
++        for (String kv : url.substring(at + 9).split("&")) {
++            if (kv.startsWith("username=")) user = kv.substring(9);
++            else if (kv.startsWith("password=")) pass = kv.substring(9);
++        }
++        return user == null || pass == null ? null : new String[] {url.substring(0, at), user, pass};
++    }
++
++    private static String xtreamHls(String url, String[] login) {
++        if (login == null) return null;
++        Matcher m = Pattern.compile("^(https?://[^/]+)/(?:live/)?([^/]+)/([^/]+)/(\\d+)(?:\\.ts)?$").matcher(url);
++        if (!m.find() || !decode(m.group(2)).equals(decode(login[1])) || !decode(m.group(3)).equals(decode(login[2]))) return null;
++        return m.group(1) + "/live/" + m.group(2) + "/" + m.group(3) + "/" + m.group(4) + ".m3u8";
++    }
++
++    private static String blank(String s) { return s == null || s.trim().isEmpty() ? null : s.trim(); }
++
++    private static String decode(String s) {
++        try { return java.net.URLDecoder.decode(s, "UTF-8"); } catch (Exception e) { return s; }
++    }
++
++    // ------------------------------------------------------------------ guide
++
++    static String norm(String s) {
++        return s.toLowerCase(Locale.ROOT).replaceAll("^[a-z]{2,4}\\s*[:|]\\s*", "")
++                .replaceAll("\\b(uhd|fhd|hd|sd|4k|hevc|h265|1080p|720p)\\b", "").replaceAll("[^\\p{L}\\p{N}+]", "");
++    }
++
++    /**
++     * Fills in the programmes between from and to (seconds). Reads the file as a stream and keeps
++     * only your channels, since a provider's guide can be far bigger than a TV box's memory.
++     */
++    static int fillGuide(InputStream xml, List<Channel> channels, final long from, final long to) throws Exception {
++        final Map<String, List<Channel>> byId = new HashMap<>(), byName = new HashMap<>();
++        for (Channel c : channels) {
++            c.progs.clear();
++            if (c.tvgId != null) put(byId, c.tvgId.toLowerCase(Locale.ROOT), c);
++            String n = norm(c.name);
++            if (!n.isEmpty()) put(byName, n, c);
++        }
++        final Map<String, List<Channel>> match = new HashMap<>(byId);
++        DefaultHandler h = new DefaultHandler() {
++            private final StringBuilder text = new StringBuilder();
++            private String chan;
++            private Prog prog;
++            private List<Channel> target;
++            private boolean keep;
++
++            @Override public void startElement(String u, String l, String q, Attributes a) {
++                text.setLength(0);
++                keep = false;
++                if (q.equals("channel")) {
++                    chan = a.getValue("id");
++                } else if (q.equals("programme")) {
++                    String id = a.getValue("channel");
++                    target = id == null ? null : match.get(id.toLowerCase(Locale.ROOT));
++                    prog = null;
++                    if (target == null) return;
++                    long s = time(a.getValue("start")), e = time(a.getValue("stop"));
++                    if (s <= 0 || e <= s || e <= from || s >= to) return;
++                    prog = new Prog();
++                    prog.s = s; prog.e = e;
++                } else if (q.equals("icon")) {
++                    if (prog != null) prog.img = a.getValue("src");
++                } else {
++                    keep = q.equals("display-name") ? chan != null : prog != null;
++                }
++            }
++
++            @Override public void characters(char[] ch, int start, int len) { if (keep) text.append(ch, start, len); }
++
++            @Override public void endElement(String u, String l, String q) {
++                String t = keep ? text.toString().trim() : "";
++                if (q.equals("channel")) {
++                    chan = null;
++                } else if (q.equals("display-name")) {
++                    // No tvg-id match: go by the channel's name.
++                    if (chan != null && !t.isEmpty()) {
++                        String id = chan.toLowerCase(Locale.ROOT);
++                        List<Channel> named = byName.get(norm(t));
++                        if (named != null) for (Channel c : named) {
++                            if (c.tvgId != null && !c.tvgId.equalsIgnoreCase(chan)) continue;
++                            List<Channel> have = match.get(id);
++                            if (have == null || !have.contains(c)) put(match, id, c);
++                        }
++                    }
++                } else if (q.equals("programme")) {
++                    if (prog != null && prog.t != null) for (Channel c : target) c.progs.add(prog);
++                    prog = null; target = null;
++                } else if (prog != null && !t.isEmpty()) {
++                    if (q.equals("title")) { if (prog.t == null) prog.t = t; }
++                    else if (q.equals("sub-title")) { if (prog.sub == null) prog.sub = t; }
++                    else if (q.equals("desc")) { if (prog.desc == null) prog.desc = t.length() > MAX_DESC ? t.substring(0, MAX_DESC).trim() + "…" : t; }
++                    else if (q.equals("category")) { if (prog.cat == null) prog.cat = t; }
++                }
++                keep = false;
++                text.setLength(0);
++            }
++
++            @Override public org.xml.sax.InputSource resolveEntity(String p, String s) {
++                return new org.xml.sax.InputSource(new StringReader("")); // never fetch xmltv.dtd
++            }
++        };
++        int withGuide = 0;
++        try {
++            SAXParserFactory.newInstance().newSAXParser().parse(xml, h);
++        } finally {
++            // A guide that breaks off halfway still shows what came before the break.
++            for (Channel c : channels) {
++                if (c.progs.isEmpty()) continue;
++                withGuide++;
++                Collections.sort(c.progs, (a, b) -> Long.compare(a.s, b.s));
++                List<Prog> clean = new ArrayList<>();
++                for (Prog p : c.progs) if (clean.isEmpty() || p.s >= clean.get(clean.size() - 1).e) clean.add(p);
++                c.progs.clear();
++                c.progs.addAll(clean);
++            }
++        }
++        return withGuide;
++    }
++
++    private static void put(Map<String, List<Channel>> m, String k, Channel c) {
++        List<Channel> l = m.get(k);
++        if (l == null) m.put(k, l = new ArrayList<>());
++        l.add(c);
++    }
++
++    /** "20261218203000 -0800" to seconds; no offset means UTC. */
++    static long time(String v) {
++        if (v == null) return 0;
++        String s = v.trim();
++        int n = 0;
++        while (n < s.length() && n < 14 && Character.isDigit(s.charAt(n))) n++;
++        if (n < 12) return 0;
++        int y = num(s, 0, 4), mo = num(s, 4, 6), d = num(s, 6, 8), h = num(s, 8, 10), mi = num(s, 10, 12), se = n >= 14 ? num(s, 12, 14) : 0;
++        // days since 1970 (civil calendar)
++        int yy = mo <= 2 ? y - 1 : y;
++        long era = Math.floorDiv(yy, 400), yoe = yy - era * 400, doy = (153L * (mo + (mo > 2 ? -3 : 9)) + 2) / 5 + d - 1;
++        long days = era * 146097 + yoe * 365 + yoe / 4 - yoe / 100 + doy - 719468;
++        long out = days * 86400 + h * 3600L + mi * 60L + se;
++        Matcher z = Pattern.compile("([+-])(\\d{2}):?(\\d{2})").matcher(s.substring(n));
++        if (z.find()) {
++            long off = Integer.parseInt(z.group(2)) * 3600L + Integer.parseInt(z.group(3)) * 60L;
++            out += z.group(1).equals("+") ? -off : off;
++        }
++        return out;
++    }
++
++    private static int num(String s, int a, int b) { return Integer.parseInt(s.substring(a, b)); }
++
++    // ------------------------------------------------------------------ files
++
++    /** Saves a link (gzipped) next to the cache; the old copy stays until the new one is complete. */
++    static void download(String url, File to) throws Exception {
++        HttpURLConnection con = null;
++        try {
++            for (int hop = 0; ; hop++) {
++                con = (HttpURLConnection) new URL(url).openConnection();
++                con.setInstanceFollowRedirects(false); // by hand: Android won't follow http to https
++                con.setConnectTimeout(15000);
++                con.setReadTimeout(60000);
++                con.setRequestProperty("User-Agent", "HorizonHome/2.0 (Android TV)");
++                con.setRequestProperty("Accept-Encoding", "identity");
++                int code = con.getResponseCode();
++                if (code >= 300 && code < 400 && con.getHeaderField("Location") != null && hop < 6) {
++                    url = new URL(new URL(url), con.getHeaderField("Location")).toString();
++                    con.disconnect();
++                    continue;
++                }
++                if (code != 200) throw new Exception("HTTP " + code);
++                break;
++            }
++            File part = new File(to.getPath() + ".part");
++            try (InputStream in = gunzip(con.getInputStream()); OutputStream out = new GZIPOutputStream(new FileOutputStream(part))) {
++                byte[] b = new byte[65536];
++                int n;
++                while ((n = in.read(b)) > 0) out.write(b, 0, n);
++            }
++            if (!part.renameTo(to)) throw new Exception("couldn't save");
++        } finally {
++            if (con != null) con.disconnect();
++        }
++    }
++
++    static InputStream open(File f) throws Exception { return gunzip(new FileInputStream(f)); }
++
++    static InputStream gunzip(InputStream raw) throws Exception {
++        BufferedInputStream in = new BufferedInputStream(raw, 65536);
++        in.mark(4);
++        int a = in.read(), b = in.read();
++        in.reset();
++        return a == 0x1F && b == 0x8B ? new GZIPInputStream(in, 65536) : in;
++    }
++
++    static Playlist readPlaylist(File f, String url) throws Exception {
++        try (BufferedReader r = new BufferedReader(new InputStreamReader(open(f), StandardCharsets.UTF_8))) { return parseM3u(r, url); }
++    }
++}
+diff --git a/launcher/src/com/horizon/home/Nuvio.java b/launcher/src/com/horizon/home/Nuvio.java
+index 9bed5dd..5fa4c24 100644
+--- a/launcher/src/com/horizon/home/Nuvio.java
++++ b/launcher/src/com/horizon/home/Nuvio.java
+@@ -93,7 +93,8 @@ final class Nuvio {
+                     long cid = getLong(cur, "channel_id");
+                     it.channel = channelNames.get(cid);
+                     if (it.channel != null) r.channels.add(it.channel);
+-                    if (it.isNuvio()) nuvio.add(it); else others.add(it);
++                    // A second Nuvio on the same account would show every title twice.
++                    if (it.isNuvio()) nuvio.add(it); else if (!U.isNuvio(it.pkg)) others.add(it);
+                 }
+             }
+         } catch (SecurityException se) {
+@@ -106,7 +107,7 @@ final class Nuvio {
+             if (cur != null) cur.close();
+         }
+ 
+-        List<Item> nuvioNext = new ArrayList<>(), otherNext = new ArrayList<>();
++        List<Item> nuvioNext = new ArrayList<>(), siblingNext = new ArrayList<>(), otherNext = new ArrayList<>();
+         try {
+             cur = c.getContentResolver().query(TvContract.WatchNextPrograms.CONTENT_URI, null, null, null, null);
+             if (cur != null) {
+@@ -114,7 +115,7 @@ final class Nuvio {
+                     Item it = read(cur, true);
+                     if (it == null) continue;
+                     it.engaged = getLong(cur, "last_engagement_time_utc_millis");
+-                    if (it.isNuvio()) nuvioNext.add(it); else otherNext.add(it);
++                    if (it.isNuvio()) nuvioNext.add(it); else if (U.isNuvio(it.pkg)) siblingNext.add(it); else otherNext.add(it);
+                 }
+             }
+         } catch (SecurityException se) {
+@@ -124,6 +125,8 @@ final class Nuvio {
+         } finally {
+             if (cur != null) cur.close();
+         }
++        // Nuvio TV Launcher keeps its list to itself; if another Nuvio here shares one, use that.
++        if (nuvioNext.isEmpty()) nuvioNext.addAll(siblingNext);
+         Collections.sort(nuvioNext, (a, b) -> Long.compare(b.engaged, a.engaged));
+         Collections.sort(otherNext, (a, b) -> Long.compare(b.engaged, a.engaged));
+ 
+diff --git a/launcher/src/com/horizon/home/SettingsActivity.java b/launcher/src/com/horizon/home/SettingsActivity.java
+index 7e91901..b3d69e4 100644
+--- a/launcher/src/com/horizon/home/SettingsActivity.java
++++ b/launcher/src/com/horizon/home/SettingsActivity.java
+@@ -86,6 +86,7 @@ public class SettingsActivity extends Activity {
+         choice("Change title every", U.P_HERO_SECS, 12,
+                 new int[] {8, 12, 20, 30, 60}, new String[] {"8 seconds", "12 seconds", "20 seconds", "30 seconds", "1 minute"});
+         toggle("Fill in from other apps", "If Nuvio shares only a few titles, add rows from YouTube, Prime Video and others", U.P_HERO_FILL, true);
++        action("Nuvio app", U::nuvioName, this::nextNuvio);
+         buildNuvioStatus();
+ 
+         section("LOOK");
+@@ -145,7 +146,7 @@ public class SettingsActivity extends Activity {
+         });
+ 
+         section("LIVE TV");
+-        action("Open TV guide", () -> "Channels and listings from your Live TV addon", () -> startActivity(new Intent(this, GuideActivity.class)));
++        action("Open TV guide", () -> GuideActivity.hasPlaylist(this) ? "Your IPTV playlist and its guide" : "Channels and listings from your Live TV addon", () -> startActivity(new Intent(this, GuideActivity.class)));
+         action("Install Live TV in Nuvio", () -> "Adds the addon with the TV GUIDE link to the Nuvio profile in use", this::installLiveTv);
+ 
+         section("GENERAL");
+@@ -158,6 +159,20 @@ public class SettingsActivity extends Activity {
+         action("About", () -> "Version " + version() + "  ·  ad-free home for your XGIMI", null);
+     }
+ 
++    /** Moves to the next installed Nuvio (official, ReSeq, TV Launcher, Legacy). */
++    private void nextNuvio() {
++        int at = java.util.Arrays.asList(U.NUVIOS).indexOf(U.NUVIO);
++        for (int i = 1; i < U.NUVIOS.length; i++) {
++            String n = U.NUVIOS[(at + i) % U.NUVIOS.length];
++            if (!U.installed(this, n)) continue;
++            prefs.edit().putString(U.P_NUVIO, n).apply();
++            U.pickNuvio(this);
++            for (Runnable r : refreshers) r.run();
++            return;
++        }
++        android.widget.Toast.makeText(this, "No other Nuvio is installed", android.widget.Toast.LENGTH_SHORT).show();
++    }
++
+     private void installLiveTv() {
+         if (GuideActivity.src(this).isEmpty()) {
+             android.widget.Toast.makeText(this, "Set your Live TV addon link first (see the setup guide)", android.widget.Toast.LENGTH_LONG).show();
+diff --git a/launcher/src/com/horizon/home/U.java b/launcher/src/com/horizon/home/U.java
+index d52cf86..141b46f 100644
+--- a/launcher/src/com/horizon/home/U.java
++++ b/launcher/src/com/horizon/home/U.java
+@@ -51,11 +51,38 @@ final class U {
+     static final String MODE_SCENES = "scenes";
+     static final String MODE_NUVIO = "nuvio";
+ 
+-    static final String NUVIO = "com.nuvio.tv";
++    /** Every Nuvio that can be on the TV, in the order they're tried when none was picked. */
++    static final String[] NUVIOS = {"com.nuvio.tv", "io.github.abbaskip.nuvioreseq", "com.nuvio.tv.launcher", "space.nuvio.nativelegacy"};
++    static final String[] NUVIO_NAMES = {"Nuvio", "Nuvio ReSeq", "Nuvio TV Launcher", "Nuvio Legacy"};
++    static final String P_NUVIO = "nuvio_pkg";
++    /** The Nuvio this home screen works with: Continue watching, title links and its place among the apps. */
++    static volatile String NUVIO = NUVIOS[0];
++
++    static void pickNuvio(Context c) {
++        String want = prefs(c).getString(P_NUVIO, "");
++        String found = isNuvio(want) && installed(c, want) ? want : null;
++        for (int i = 0; found == null && i < NUVIOS.length; i++) if (installed(c, NUVIOS[i])) found = NUVIOS[i];
++        NUVIO = found != null ? found : NUVIOS[0];
++    }
++
++    static boolean isNuvio(String pkg) {
++        for (String n : NUVIOS) if (n.equals(pkg)) return true;
++        return false;
++    }
++
++    static String nuvioName() {
++        for (int i = 0; i < NUVIOS.length; i++) if (NUVIOS[i].equals(NUVIO)) return NUVIO_NAMES[i];
++        return "Nuvio";
++    }
++
++    static boolean installed(Context c, String pkg) {
++        try { c.getPackageManager().getPackageInfo(pkg, 0); return true; } catch (Exception e) { return false; }
++    }
+ 
+     private U() {}
+ 
+     static void init(Activity a) {
++        pickNuvio(a);
+         DisplayMetrics dm = new DisplayMetrics();
+         a.getWindowManager().getDefaultDisplay().getRealMetrics(dm);
+         W = Math.max(dm.widthPixels, dm.heightPixels);
