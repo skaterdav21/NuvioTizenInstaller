@@ -264,6 +264,9 @@ async function setupHome(adb, job, step, device, choices, deviceKey, dockApps) {
   step.detail("Installing the home screen…");
   const result = await installApk(adb, job, step, { id: "launcher" }, { label: "home screen", replaceIncompatible: true });
   if (result.status !== "installed" && !device.packages.has(LAUNCHER_PKG)) throw new Error(result.detail);
+  // The same follow-up as CleanYourTV's launcher/build-and-install.sh: stop the old instance, let it read the
+  // location for the greeting's weather, and compile it ahead of time so Home opens fast.
+  await adb.shell(`am force-stop ${LAUNCHER_PKG}; pm grant ${LAUNCHER_PKG} android.permission.ACCESS_FINE_LOCATION 2>/dev/null; cmd package compile -m speed -f ${LAUNCHER_PKG} >/dev/null 2>&1; true`);
 
   const stock = device.isFire ? FIRE_HOME : await findStockLauncher(adb, device);
   const saved = (await store.getDevice(deviceKey))?.home || {};
@@ -274,7 +277,7 @@ async function setupHome(adb, job, step, device, choices, deviceKey, dockApps) {
     openOnStart: choices.openOnStart ?? saved.openOnStart ?? "",
     openOnWake: choices.openOnWake ?? saved.openOnWake ?? false
   };
-  const lookId = choices.look || saved.look || ((await looks.listLooks()).length ? "nuvio-cinema" : "");
+  const lookId = (await looks.listLooks()).length ? looks.resolveLookId(choices.look || saved.look) : "";
   const writeHome = async (configOnly) => {
     if (lookId) {
       await looks.applyLook(adb, { lookId, owned, device, configOnly, onProgress: (f, text) => step.progress(f, text) });
@@ -540,7 +543,7 @@ async function customizeHome({ ip, deviceKey, look, buttons, openOnStart, openOn
       openOnStart: openOnStart ?? saved.openOnStart ?? "",
       openOnWake: openOnWake ?? saved.openOnWake ?? false
     };
-    const lookId = look || saved.look || "nuvio-cinema";
+    const lookId = looks.resolveLookId(look || saved.look);
     const configOnly = lookId === saved.look && !look;
     const before = (await adb.shell("settings get secure enabled_accessibility_services")).trim();
     await looks.applyLook(adb, { lookId, owned, device, configOnly, onProgress: (f, text) => step.progress(f, text) });

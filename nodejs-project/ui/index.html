@@ -631,7 +631,7 @@ function viewPlan() {
       radio("style", "clean", c.homeStyle, "Minimal (CleanYourTV)", "Just your apps in a tidy grid with Nuvio first. Lightest on memory.", rec.homeStyle === "clean") : "";
     body += `<div class="group"><div class="head"><b>Home screen</b><span class="muted">no ads, Nuvio first</span></div>${styleOptions}${canHome ? `<div class="opt" style="padding-bottom:0"><span class="d">How it takes over Home</span></div>` : ""}${homeOptions}</div>`;
     if (canHome && c.homeStyle === "clean" && c.homeMode !== "none") {
-      if (!c.look) c.look = "nuvio-cinema";
+      if (!c.look) c.look = "cleanyourtv";
       body += `<div class="group"><div class="head"><b>Look</b><span class="muted">wallpaper, dock and effects</span></div>${lookGallery(c.look)}
         ${toggle("onstart", Boolean(c.openOnStart), "Open Nuvio when the TV turns on", "Home comes up first, then Nuvio opens once the internet is back. Back or Home still reach the home screen.")}</div>`;
     }
@@ -1204,7 +1204,7 @@ function lookGallery(current) {
   const cur = state.looks.find((l) => l.id === current) || state.looks[0];
   return `<div class="looks">${state.looks.map((l) => `<button class="look ${l.id === cur.id ? "on" : ""}" data-look="${esc(l.id)}">
       <img src="looks/${esc(l.id)}.jpg" alt="" loading="lazy" onerror="this.style.visibility='hidden'"><b>${esc(l.name)}${l.oled ? `<span class="oled">OLED</span>` : ""}</b></button>`).join("")}</div>
-    <div class="look-desc">${esc(cur.desc)}${cur.pictures > 1 ? ` ${cur.pictures} pictures.` : ""}</div>`;
+    <div class="look-desc">${esc(cur.desc)}${cur.pictures > 1 ? ` ${cur.pictures} pictures.` : ""}${cur.remote ? " The pictures download from CleanYourTV the first time." : ""}</div>`;
 }
 function bindLooks(onPick) { document.querySelectorAll("[data-look]").forEach((el) => el.onclick = (e) => { e.preventDefault(); onPick(el.dataset.look); }); }
 
@@ -1218,7 +1218,7 @@ async function applyHome(d, patch, title) {
 
 async function openLookSheet(d) {
   await ensureLooks();
-  let pick = d.home?.look || "nuvio-cinema";
+  let pick = d.home?.look === "plain" ? "cleanyourtv" : (d.home?.look || "cleanyourtv");
   const draw = () => {
     openSheet(`<h2>Look</h2><p class="lede">Pictures and settings go to the TV once; changing later takes about a minute.</p>
       <div class="group" style="padding-top:8px">${lookGallery(pick)}</div>

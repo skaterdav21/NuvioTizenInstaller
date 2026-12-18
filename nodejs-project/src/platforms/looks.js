@@ -10,7 +10,9 @@
 // its scancode, which the launcher's app_keys read as "scan:<code>:<target>" ("hold:" for a long press).
 "use strict";
 
+const fs = require("node:fs");
 const fsp = require("node:fs/promises");
+const https = require("node:https");
 const path = require("node:path");
 
 const PKG = "com.gathin.tvhome";
@@ -20,6 +22,15 @@ const DIR = `/sdcard/Android/data/${PKG}/files`;
 const TMP = "/data/local/tmp/tvsetup-look";
 const THEMES_DIR = path.join(__dirname, "..", "..", "bundled", "themes");
 const IMAGE = /^[A-Za-z0-9_.-]+\.(jpg|jpeg|png|webp)$/i;
+// The look TV Setup uses when none was picked: CleanYourTV's own screen. "plain" was its old name.
+const DEFAULT_LOOK = "cleanyourtv";
+const ALIASES = { plain: DEFAULT_LOOK };
+function resolveLookId(id) { return ALIASES[id] || id || DEFAULT_LOOK; }
+// Pictures of the CleanYourTV themes that aren't bundled, fetched once from GitHub and kept here.
+const RAW = "https://raw.githubusercontent.com/Gathin23/cleanyourtv";
+function cacheRoot() {
+  try { return path.join(require("../electron-shim").app.getPath("userData"), "looks-cache"); } catch { return path.join(THEMES_DIR, "..", "looks-cache"); }
+}
 
 // Keys TV Setup owns: a look never sets these, the device's own choices do.
 const OWNED = ["dock_apps", "hidden_apps", "fill_dock", "stock_home_redirect", "power_on_home_always", "app_keys",
@@ -117,19 +128,54 @@ function del(name) {
 }
 const CLEAR_WALLPAPERS = `rm -f ${DIR}/wallpapers/*.[jJ][pP][gG] ${DIR}/wallpapers/*.[jJ][pP][eE][gG] ${DIR}/wallpapers/*.[pP][nN][gG] ${DIR}/wallpapers/*.[wW][eE][bB][pP] 2>/dev/null; content delete --uri ${URI}/wallpapers >/dev/null 2>&1`;
 
-async function lookFiles(lookId) {
+function getFile(url, file, redirects = 5) {
+  return new Promise((resolve, reject) => {
+    https.get(url, { headers: { "User-Agent": "TV-Setup" }, timeout: 30000 }, (res) => {
+      if (res.statusCode >= 300 && res.statusCode < 400 && res.headers.location && redirects > 0) {
+        res.resume(); resolve(getFile(new URL(res.headers.location, url).href, file, redirects - 1)); return;
+      }
+      if (res.statusCode !== 200) { res.resume(); reject(new Error(`GitHub answered ${res.statusCode} for ${path.basename(file)}`)); return; }
+      const tmp = `${file}.part`;
+      const out = fs.createWriteStream(tmp);
+      res.pipe(out);
+      out.on("finish", () => out.close(() => fsp.rename(tmp, file).then(resolve, reject)));
+      res.on("error", reject); out.on("error", reject);
+    }).on("error", reject).on("timeout", function () { this.destroy(new Error("Download timed out")); });
+  });
+}
+
+// A CleanYourTV theme that isn't bundled: fetch its pictures (once) into the cache, the same files its
+// tools/theme.sh pushes. Returns the folder that now holds wallpaper.jpg / wallpapers/.
+async function fetchRemote(remote, onProgress = () => {}) {
+  const dir = path.join(cacheRoot(), remote.commit.slice(0, 12), remote.theme);
+  const files = remote.files || [];
+  for (let i = 0; i < files.length; i++) {
+    const rel = files[i];
+    if (!/^(wallpaper\.jpg|wallpapers\/[A-Za-z0-9_.-]+)$/.test(rel)) continue;
+    const file = path.join(dir, rel);
+    if (fs.existsSync(file)) continue;
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    onProgress(i / files.length, `Downloading pictures, ${i + 1} of ${files.length}`);
+    await getFile(`${RAW}/${remote.commit}/themes/${remote.theme}/${rel}`, file);
+  }
+  return dir;
+}
+
+async function lookFiles(lookId, onProgress) {
   const dir = path.join(THEMES_DIR, lookId);
+  const entry = (await listLooks()).find((l) => l.id === lookId) || {};
   const config = JSON.parse(await fsp.readFile(path.join(dir, "config.json"), "utf8"));
+  const pics = entry.remote?.commit ? await fetchRemote(entry.remote, onProgress) : dir;
   let wallpaper = null;
-  try { wallpaper = await fsp.readFile(path.join(dir, "wallpaper.jpg")); } catch {}
+  try { wallpaper = await fsp.readFile(path.join(pics, "wallpaper.jpg")); } catch {}
   const pictures = [];
   let captions = null;
-  for (const name of await fsp.readdir(path.join(dir, "wallpapers")).catch(() => [])) {
-    if (name === "captions.txt") captions = await fsp.readFile(path.join(dir, "wallpapers", name));
+  for (const name of await fsp.readdir(path.join(pics, "wallpapers")).catch(() => [])) {
+    if (name === "captions.txt") captions = await fsp.readFile(path.join(pics, "wallpapers", name));
     else if (IMAGE.test(name)) pictures.push(name);
   }
   pictures.sort();
-  return { dir, config, wallpaper, pictures, captions };
+  return { dir: pics, config, wallpaper, pictures, captions };
 }
 
 // Restart Home so the launcher reads the new theme, and put its accessibility helpers back afterwards.
@@ -150,9 +196,10 @@ async function restartHome(adb) {
 
 // Apply a look with TV Setup's own keys. onProgress(fraction, text).
 async function applyLook(adb, { lookId, owned = {}, device = {}, onProgress = () => {}, configOnly = false }) {
+  lookId = resolveLookId(lookId);
   const looks = await listLooks();
   if (!looks.some((l) => l.id === lookId)) throw new Error(`Unknown look: ${lookId}`);
-  const files = await lookFiles(lookId);
+  const files = await lookFiles(lookId, (f, text) => onProgress(f * 0.3, text));
   const config = mergeConfig(files.config, owned, device);
   const total = 3 + files.pictures.length;
   let done = 0;
@@ -217,6 +264,6 @@ async function learnButton(adb, seconds = 12) {
 }
 
 module.exports = {
-  listLooks, mergeConfig, buttonEntries, parseGetevent, learnButton, applyLook, restartHome, ensureKeyService,
+  listLooks, mergeConfig, resolveLookId, DEFAULT_LOOK, fetchRemote, buttonEntries, parseGetevent, learnButton, applyLook, restartHome, ensureKeyService,
   buttonName, ACTIONS, PROTECTED, PKG
 };

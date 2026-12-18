@@ -10,7 +10,7 @@ permissions:
 
 env:
   # CleanYourTV (MIT): tested debloat lists and the home screen. Bump to pick up new lists.
-  CYT_COMMIT: fe6cdcefa817da9f6facd3a17a3c5a086124f258
+  CYT_COMMIT: 2dddc26058c59f5b308a4064d20b17be1346b105
   APKTOOL_VERSION: 2.10.0
   # Horizon Home Kit (MIT): the Horizon home screen. Bump to pick up new versions.
   HORIZON_COMMIT: c8d93f10cdd021711212d7411339f0eb2f639490

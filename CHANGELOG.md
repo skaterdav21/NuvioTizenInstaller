@@ -1,3 +1,11 @@
+## 1.16.0
+
+- **The CleanYourTV home screen, the way CleanYourTV sets it up.** Android TV, Google TV, Shield and onn boxes now get CleanYourTV's own look by default: pitch black, the Apple TV-style dock, the focused app's name over a glow in its colour, the greeting and the clock. TV Setup used to dress it up with its Nuvio Cinema look instead.
+- **Latest CleanYourTV launcher** (December 17 build, up from November 22), plus 50 more tested debloat lists (581 TVs).
+- **Installed the same way as CleanYourTV's installer:** after installing, the old copy is stopped, the launcher gets location for the greeting's weather and is compiled ahead of time so Home opens fast.
+- **Every CleanYourTV theme** is in the Look gallery now (33 looks, up from 12): Ambient Glass, Aurora, Blocky, Dock Glass, Glass Gallery, Minimal, PrismUI, Retro, Scenes, Six Columns, Storm, Twilight and more. Their pictures download from CleanYourTV the first time you pick one.
+- Already set up? On the TV's page, **Look → CleanYourTV** switches it in about a minute. TVs that had **Plain** get it too.
+
 ## 1.15.0
 
 Two lines of work came together. 1.12 to 1.14 had been released twice under the same numbers, once with Nuvio Basic and once with the LG, iPad and self-update work; 1.15 has all of it.

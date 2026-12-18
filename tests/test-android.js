@@ -70,8 +70,9 @@ function fakeApk(dir, name, pkg) {
   assert.ok(state.commands.some((c) => c.includes("content write --uri content://com.gathin.tvhome.theme/config.json")), "dock config pushed");
   const dock = JSON.parse(state.files["/data/local/tmp/tvsetup-look-config.json"].toString());
   assert.strictEqual(dock.dock_apps[0], "com.nuvio.tv", "Nuvio first in the dock");
-  assert.strictEqual(dock.cinematic_home, true, "Nuvio Cinema look applied by default");
-  assert.ok(state.commands.some((c) => c.includes("content write --uri content://com.gathin.tvhome.theme/wallpapers/")), "wallpapers pushed");
+  assert.strictEqual(dock.background_color, "#000000", "CleanYourTV's own look applied by default");
+  assert.ok(!dock.cinematic_home && !dock.wallpaper, "no Nuvio Cinema extras or wallpaper on the default look");
+  assert.ok(state.commands.some((c) => c.includes("pm grant com.gathin.tvhome android.permission.ACCESS_FINE_LOCATION")), "location granted like CleanYourTV's installer");
   assert.ok(state.commands.some((c) => c.includes("theme_revision")), "theme revision bumped");
   assert.ok(state.commands.some((c) => c.includes("am force-stop com.gathin.tvhome")), "home restarted");
 

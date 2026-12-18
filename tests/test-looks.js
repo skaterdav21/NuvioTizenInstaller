@@ -20,8 +20,12 @@ const { tv, shell: fakeShell, LAUNCHER } = require("./fake-shield.js");
 
   // ---- pure parts
   const list = await looks.listLooks();
-  assert.ok(list.length >= 10 && list[0].id === "nuvio-cinema", "looks bundled, Nuvio Cinema first");
-  assert.ok(fs.existsSync(path.join(__dirname, "..", "nodejs-project", "ui", "looks", "nuvio-cinema.jpg")), "preview bundled");
+  assert.ok(list.length >= 25 && list[0].id === "cleanyourtv", "looks bundled, CleanYourTV's own screen first");
+  assert.ok(fs.existsSync(path.join(__dirname, "..", "nodejs-project", "ui", "looks", "cleanyourtv.jpg")), "preview bundled");
+  assert.strictEqual(looks.resolveLookId("plain"), "cleanyourtv", "the old Plain look maps to CleanYourTV");
+  assert.strictEqual(looks.resolveLookId(""), "cleanyourtv", "no pick means CleanYourTV");
+  const remote = list.filter((l) => l.remote);
+  assert.ok(remote.length >= 10 && remote.every((l) => /^[0-9a-f]{40}$/.test(l.remote.commit) && l.remote.files.every((f) => /^(wallpaper\.jpg|wallpapers\/[A-Za-z0-9_.-]+)$/.test(f))), "other CleanYourTV themes listed with their pictures to fetch");
   const merged = looks.mergeConfig({ dock_apps: ["x"], app_keys: ["1:x"], cinematic_home: true, advanced_effects: true },
     { dockApps: ["com.nuvio.tv"], stockHome: "com.google.android.tvlauncher", openOnStart: "com.nuvio.tv", openOnWake: true,
       buttons: [{ code: 401, press: "tap", target: "com.nuvio.tv" }, { code: 102, press: "hold", target: "com.nuvio.tv" }, { code: 217, press: "hold", target: "mute" }, { code: 398, target: "home" }] },
