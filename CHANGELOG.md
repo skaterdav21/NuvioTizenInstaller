@@ -3,6 +3,7 @@
 - **LG TV Home: only when you press Home.** New switch, on by default: TV Home no longer opens about 20 seconds after power-on (which also covered whatever was on the HDMI input, like a streaming box), and it closes itself once an app or input takes over, so backing out of an app or turning the TV on never lands on it. It comes back only when you press Home (or open its app tile). The TV just stays on whatever was last on screen.
 - Already set up? On the LG's page, **When TV Home opens → Only when I press Home** applies it in about 20 seconds without re-running setup. It removes the power-on script and leaves your Home button mapping alone. **Keep it in the background** brings back the old behaviour.
 - Works on rooted LG TVs and on Developer Mode LG TVs.
+- **TV Setup for iPad and iPhone.** Each release now also has **TVSetup.ipa**: the same app (same engine, same screens) for iPadOS/iOS 14 and newer, to sideload with Sideloadly, AltStore or SideStore. Allow Local Network on first launch so it can find your TVs. Samsung sign-in opens in an in-app Safari view; backups save to Files → On My iPad → TV Setup. Keep the app on screen while a setup runs, since iOS pauses apps in the background.
 
 ## 1.11.0
 

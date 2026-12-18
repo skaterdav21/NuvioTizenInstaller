@@ -120,6 +120,14 @@ jobs:
           cp out/*-aligned-signed.apk ../../nodejs-project/bundled/horizon.apk
           ls -la ../../nodejs-project/bundled
 
+      # The finished engine (code + bundled launchers), shared with the iPad/iPhone build below.
+      - uses: actions/upload-artifact@v4
+        with:
+          name: engine
+          path: nodejs-project
+          include-hidden-files: true
+          retention-days: 3
+
       - name: Build the app
         env:
           KEYSTORE_PASS: ${{ secrets.SIGNING_PASSWORD }}
@@ -143,9 +151,68 @@ jobs:
           path: dist/*.apk
 
       - name: Publish release
+        # Releases come from main only; a manual run on another branch just leaves the build artifacts.
+        if: github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
           gh release create "$TAG" dist/*.apk --title "TV Setup $TAG" --notes-file CHANGELOG.md --latest
+
+  # iPad / iPhone: the same engine in an iOS shell (nodejs-mobile + WKWebView), built unsigned.
+  # Sideloadly, AltStore or SideStore sign the IPA with your Apple ID when they install it.
+  ios:
+    needs: build
+    runs-on: macos-15
+    env:
+      NODEJS_MOBILE_VERSION: 18.20.4
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/download-artifact@v4
+        with:
+          name: engine
+          path: ios/nodejs-project
+
+      - name: Fetch nodejs-mobile for iOS
+        run: |
+          curl -sSL -o "$RUNNER_TEMP/nm.zip" "https://github.com/nodejs-mobile/nodejs-mobile/releases/download/v${NODEJS_MOBILE_VERSION}/nodejs-mobile-v${NODEJS_MOBILE_VERSION}-ios.zip"
+          unzip -q "$RUNNER_TEMP/nm.zip" -d "$RUNNER_TEMP/nm"
+          cp -R "$RUNNER_TEMP/nm/NodeMobile.xcframework" ios/
+
+      - name: Generate the Xcode project
+        run: |
+          brew install xcodegen >/dev/null
+          V=$(tr -d '[:space:]' < VERSION)
+          IFS=. read -r MA MI PA <<< "$V"
+          sed -i '' "s/MARKETING_VERSION: \".*\"/MARKETING_VERSION: \"$V\"/; s/CURRENT_PROJECT_VERSION: \".*\"/CURRENT_PROJECT_VERSION: \"$((MA * 10000 + MI * 100 + PA))\"/" ios/project.yml
+          cd ios && xcodegen generate
+
+      - name: Build the IPA
+        run: |
+          cd ios
+          xcodebuild -project TVSetup.xcodeproj -scheme TVSetup -configuration Release \
+            -sdk iphoneos -destination 'generic/platform=iOS' -derivedDataPath build \
+            CODE_SIGNING_ALLOWED=NO CODE_SIGNING_REQUIRED=NO CODE_SIGN_IDENTITY="" build 2>&1 | tail -80
+          APP=build/Build/Products/Release-iphoneos/TVSetup.app
+          test -f "$APP/nodejs-project/server.js"
+          test -d "$APP/Frameworks/NodeMobile.framework"
+          V=$(tr -d '[:space:]' < ../VERSION)
+          mkdir -p Payload dist && cp -R "$APP" Payload/
+          zip -qry "dist/TVSetup-$V.ipa" Payload
+          cp "dist/TVSetup-$V.ipa" dist/TVSetup.ipa
+          ls -la dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: TVSetup-ipa
+          path: ios/dist/*.ipa
+
+      - name: Add the IPA to the release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          TAG="v$(tr -d '[:space:]' < VERSION)"
+          gh release upload "$TAG" ios/dist/*.ipa --clobber

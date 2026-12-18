@@ -1,0 +1,6 @@
+NodeMobile.xcframework/
+nodejs-project
+TVSetup.xcodeproj/
+build/
+Payload/
+*.ipa

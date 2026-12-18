@@ -1,0 +1,40 @@
+# XcodeGen spec for the iPad/iPhone build of TV Setup. CI runs `xcodegen` then builds an unsigned
+# IPA for sideloading (Sideloadly, AltStore, SideStore sign it with your Apple ID).
+name: TVSetup
+options:
+  bundleIdPrefix: io.github.skaterdav21
+  deploymentTarget:
+    iOS: "14.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0.0"
+    CURRENT_PROJECT_VERSION: "1"
+targets:
+  TVSetup:
+    type: application
+    platform: iOS
+    sources:
+      - path: TVSetup
+        excludes: ["Info.plist"]
+      - path: nodejs-project
+        type: folder
+        buildPhase: resources
+    dependencies:
+      - framework: NodeMobile.xcframework
+        embed: true
+        codeSign: false
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: io.github.skaterdav21.tvsetup
+        PRODUCT_NAME: TVSetup
+        INFOPLIST_FILE: TVSetup/Info.plist
+        TARGETED_DEVICE_FAMILY: "1,2"
+        SWIFT_VERSION: "5.0"
+        SWIFT_OBJC_BRIDGING_HEADER: TVSetup/TVSetup-Bridging-Header.h
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        ENABLE_BITCODE: NO
+        CODE_SIGNING_ALLOWED: NO
+        CODE_SIGNING_REQUIRED: NO
+        CODE_SIGN_IDENTITY: ""
+        DEAD_CODE_STRIPPING: YES
+        FRAMEWORK_SEARCH_PATHS: ["$(inherited)", "$(PROJECT_DIR)"]

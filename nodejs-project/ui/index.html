@@ -203,6 +203,9 @@
 "use strict";
 const token = new URLSearchParams(location.search).get("t") || "";
 const bridge = window.AndroidBridge || null;
+// iPad / iPhone build: the same UI in an iOS shell, which signs in through Safari and saves to Files.
+const IOS = Boolean(window.TVSetupIOS);
+const BROWSER = IOS ? "Safari" : "Chrome";
 const $ = (id) => document.getElementById(id);
 const esc = (value) => String(value ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 
@@ -582,7 +585,7 @@ function viewPlan() {
     body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
       <label class="opt"><span class="grow"><span class="t">TV generation</span><span class="d">Picked from the model. Change it if setup says the build doesn't fit.</span>
       <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label></div>
-      <p class="small muted">${s.certificateSaved ? "A Samsung certificate is saved on this phone, so sign-in should be skipped." : "First time on this TV: you'll sign in to a Samsung account once, in Chrome. The certificate is saved for future updates."}</p>
+      <p class="small muted">${s.certificateSaved ? "A Samsung certificate is saved on this phone, so sign-in should be skipped." : "First time on this TV: you'll sign in to a Samsung account once, in ${BROWSER}. The certificate is saved for future updates."}</p>
       ${quickAccess("samsung")}${nuvioTips()}${checklist("samsung")}`;
   } else if (s.platform === "lg" && s.rootMode) {
     const sc = c.shortcuts;
@@ -929,13 +932,13 @@ function viewRun() {
   } else setDock("Working…", "Keep the app open", null, { enabled: false });
 }
 function signinHtml() {
-  return `<div class="signin"><b>Sign in to Samsung once</b><p class="small muted" style="margin:6px 0 0">Samsung issues a certificate for this TV. Sign in in Chrome, then come back to this app; setup continues by itself.</p>
-    <a class="cta" href="${esc(state.signinUrl)}">Sign in with Chrome</a>
+  return `<div class="signin"><b>Sign in to Samsung once</b><p class="small muted" style="margin:6px 0 0">Samsung issues a certificate for this TV. Sign in in ${BROWSER}, then come back to this app; setup continues by itself.</p>
+    <a class="cta" href="${esc(state.signinUrl)}">Sign in with ${BROWSER}</a>
     <div class="row"><button class="btn" id="signin-inapp">Use in-app sign-in</button><button class="btn" id="signin-copy">Copy link</button></div></div>`;
 }
 document.addEventListener("click", (e) => {
   if (e.target.id === "signin-inapp") bridge ? bridge.openLogin(state.signinUrl) : window.open(state.signinUrl, "_blank");
-  if (e.target.id === "signin-copy") { bridge?.copyText(state.signinUrl); toast("Link copied. Paste it into Chrome."); }
+  if (e.target.id === "signin-copy") { bridge?.copyText(state.signinUrl); toast(`Link copied. Paste it into ${BROWSER}.`); }
 });
 
 // ---------------- Events from the phone's engine ----------------
@@ -1198,7 +1201,7 @@ async function openSettings() {
   document.querySelector('[name="set-auto"]').onchange = save; document.querySelector('[name="set-all"]').onchange = save;
   document.querySelector('[name="set-oled"]').onchange = async (e) => { state.info.settings = await invoke("settings:set", { oledUi: e.target.checked }); document.body.classList.toggle("oled", e.target.checked); };
   $("bk-export").onclick = async () => {
-    try { const r = await invoke("backup:export"); if (bridge) bridge.saveFile(r.fileName, r.text); toast(`Saved ${r.fileName} to Downloads`); } catch (e) { toast(e.message, 5000); }
+    try { const r = await invoke("backup:export"); if (bridge) bridge.saveFile(r.fileName, r.text); toast(IOS ? `Saved ${r.fileName} to Files, in TV Setup's folder` : `Saved ${r.fileName} to Downloads`); } catch (e) { toast(e.message, 5000); }
   };
   $("bk-import").onclick = async () => {
     const file = await pickFile(".json,application/json"); if (!file) return;

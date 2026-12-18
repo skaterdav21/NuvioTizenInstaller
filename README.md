@@ -21,6 +21,7 @@ Phone app that sets up TVs and streaming boxes from Android: installs the best N
 - `base/` the Android shell APK (WebView + nodejs-mobile). CI renames it, swaps in `nodejs-project/` and signs it.
 - `nodejs-project/orsay/nuvio_lite/` Nuvio Lite, the ES5 Orsay widget. `src/platforms/orsay.js` builds it, serves User App Sync and relays HTTPS for the TV.
 - `orsay/` Orsay Relay (Cloudflare Worker, always-on relay) and Orsay Bridge (PC fallback for the port-80 sync).
+- `ios/` the iPad/iPhone shell (Swift, WKWebView + nodejs-mobile for iOS), generated with XcodeGen from `ios/project.yml`. CI builds it on macOS as an unsigned IPA with the same `nodejs-project/`.
 - `tests/` mock Android TV (real ADB framing and RSA auth), mock LG TV (SSH/SFTP), end-to-end tests.
 
 ## Releasing
@@ -28,6 +29,14 @@ Phone app that sets up TVs and streaming boxes from Android: installs the best N
 Bump `VERSION`, add a `CHANGELOG.md` entry, push. CI tests, builds the launcher from CleanYourTV, builds and signs the app, and publishes:
 
 https://github.com/skaterdav21/NuvioTizenInstaller/releases/latest/download/NuvioTizenInstaller.apk
+
+https://github.com/skaterdav21/NuvioTizenInstaller/releases/latest/download/TVSetup.ipa (iPad/iPhone, unsigned)
+
+A manual run (Actions → Build APK → Run workflow) on another branch builds both and keeps them as run artifacts without publishing a release.
+
+### Sideloading the IPA
+
+The IPA is unsigned; the sideloading tool signs it with your Apple ID. Sideloadly (PC/Mac) or AltStore/SideStore work. With a free Apple ID the app has to be re-signed every 7 days (AltStore/SideStore can refresh it over Wi-Fi), and one ID can have 3 sideloaded apps active per device. On first launch allow **Local Network** so the iPad can find the TVs. Keep TV Setup on screen while a setup runs: iOS pauses apps in the background.
 
 ## Credits
 
