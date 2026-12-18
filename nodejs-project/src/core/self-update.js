@@ -12,7 +12,7 @@ const path = require("node:path");
 
 const REPO = "skaterdav21/NuvioTizenInstaller";
 // Overridable for tests (a local mock of GitHub's API).
-const LATEST_API = process.env.TVSETUP_UPDATE_API || `https://api.github.com/repos/${REPO}/releases/latest`;
+const latestApi = () => process.env.TVSETUP_UPDATE_API || `https://api.github.com/repos/${REPO}/releases/latest`;
 const lib = (url) => (url.startsWith("http:") ? http : https);
 const SOURCE_URL = `https://github.com/${REPO}/releases/latest/download/altstore-source.json`;
 const IOS = process.env.TVSETUP_PLATFORM === "ios";
@@ -68,7 +68,7 @@ function createUpdater({ currentVersion, userDataDir, store, broadcast }) {
       cached = { ...settings.updateLatest, current: currentVersion, available: newer(settings.updateLatest.version, currentVersion), checkedAt: settings.updateCheckedAt };
       return cached;
     }
-    const release = await getJson(LATEST_API);
+    const release = await getJson(latestApi());
     const asset = (name) => (release.assets || []).find((a) => a.name === name);
     const apk = asset("NuvioTizenInstaller.apk") || (release.assets || []).find((a) => /\.apk$/i.test(a.name));
     const ipa = asset("TVSetup.ipa") || (release.assets || []).find((a) => /\.ipa$/i.test(a.name));

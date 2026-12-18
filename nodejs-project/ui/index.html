@@ -590,7 +590,7 @@ async function connectNow() {
 }
 
 function defaultChoices(s) {
-  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto" };
+  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy" };
   if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", takeHome: true, homeOnly: true, bootHome: false, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
   if (s.platform === "lg") return { nuvio: s.installed?.nuvioVersion ? "default" : "default", home: true, homeOnly: true, bootHome: false };
   const selected = s.debloat.categories.flatMap((c) => c.items.filter((i) => i.selected).map((i) => i.pkg));
@@ -651,11 +651,17 @@ function viewPlan() {
     setDock("Set up a stick", "Fire TV Stick or onn box for this TV", () => go("pick"), { pulse: true });
     return;
   } else if (s.platform === "samsung") {
-    body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
+    const app = c.app || "legacy";
+    body += `<div class="group"><div class="head"><b>Which Nuvio</b></div>
+      ${radio("sapp", "legacy", app, "Nuvio Legacy", "The full native app. Signs in with your Nuvio account, so addons, library and Continue Watching sync.", s.recommendations.app === "legacy")}
+      ${radio("sapp", "basic", app, "Nuvio Basic", "Simple and steady. Always plays the episode you picked, puts English sources first and switches to the English audio track, skips files Samsung TVs can't play (Dolby Vision only, DTS, TrueHD), and moves to another source if one won't start. No Nuvio account: it uses your addon links below and keeps Continue Watching on the TV.", s.recommendations.app === "basic")}
+      ${radio("sapp", "both", app, "Both", "Nuvio Basic for everyday watching, Nuvio Legacy kept for your account. Two apps in the TV's app bar.", s.recommendations.app === "both")}</div>`;
+    if (app !== "legacy") body += basicPanel();
+    if (app !== "basic") body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
       <label class="opt"><span class="grow"><span class="t">TV generation</span><span class="d">Picked from the model. Change it if setup says the build doesn't fit.</span>
-      <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label></div>
-      <p class="small muted">${s.certificateSaved ? "A Samsung certificate is saved on this phone, so sign-in should be skipped." : "First time on this TV: you'll sign in to a Samsung account once, in ${BROWSER}. The certificate is saved for future updates."}</p>
-      ${quickAccess("samsung")}${nuvioTips()}${checklist("samsung")}`;
+      <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label></div>`;
+    body += `<p class="small muted">${s.certificateSaved ? "A Samsung certificate is saved on this phone, so sign-in should be skipped." : "First time on this TV: you'll sign in to a Samsung account once, in ${BROWSER}. The certificate is saved for future updates."}</p>
+      ${quickAccess("samsung", app === "legacy" ? "Nuvio" : "Nuvio Basic")}${app !== "basic" ? nuvioTips() : ""}${checklist("samsung")}`;
   } else if (s.platform === "lg" && s.rootMode) {
     const sc = c.shortcuts;
     const scOpt = (key, label) => `<label class="field"><span>${label} button</span><select data-sc="${key}">
@@ -699,12 +705,43 @@ function viewPlan() {
 }
 
 const ENGLISH_FIRST = "^(?!.*\\b(ITA|ITALIAN|FRE|FRENCH|TRUEFRENCH|VFF|VOSTFR|GER|GERMAN|DEU|SPA|ESP|SPANISH|LATINO|CASTELLANO|RUS|RUSSIAN|HIN|HINDI|TAM|TAMIL|TEL|TELUGU|KOR|KOREAN|JPN|POR|PT-?BR|DUBLADO|POL|POLISH|TUR|TURKISH|ARA|ARABIC|CHI|CHINESE|UKR|CZE|HUN|NL|DUTCH)\\b)";
-function quickAccess(kind) {
+// ---- Nuvio Basic (Samsung): addon links and picks, saved on the phone and written into the app at setup.
+function basicPanel() {
+  if (!state.basicCfg) {
+    invoke("basic:config").then((cfg) => { state.basicCfg = cfg; if (state.view === "plan") viewPlan(); }).catch((e) => toast(e.message, 5000));
+    return `<div class="group"><div class="head"><b>Nuvio Basic</b></div><div class="opt"><span class="d">Loading…</span></div></div>`;
+  }
+  const b = state.basicCfg;
+  return `<div class="group"><div class="head"><b>Nuvio Basic</b><span class="muted">written into the app on the TV</span></div>
+    <label class="field" style="padding:12px 16px 0"><span>Stream addon links, one per line. Use the same debrid-configured links as in Nuvio (Torrentio, Comet, TorBox, MediaFusion…).</span>
+      <textarea class="field-ta" id="nb-addons" autocapitalize="off" spellcheck="false" placeholder="https://torrentio.strem.fun/…/manifest.json">${esc(b.streamAddons.join("\n"))}</textarea></label>
+    <div class="opt" style="padding-bottom:0"><span class="d">Torrentio: open torrentio.strem.fun/configure, add your debrid key, then copy the link from <b>Copy link</b>. ${b.streamAddons.length ? `${b.streamAddons.length} saved.` : "None saved yet."}</span></div>
+    ${b.extras?.length ? `<div class="opt" style="padding-bottom:0"><span class="t">More scrapers</span></div>` + b.extras.map((x) => toggle(`nb-x-${x.id}`, x.on, x.name, x.available ? `${x.note}. Uses the debrid key from your Torrentio link.` : "Needs a Torrentio link with a debrid key above.")).join("") : ""}
+    ${radio("nb-res", "1080", String(b.maxRes), "1080p", "Picks a 1080p source. Best for most TVs and Wi-Fi.", true)}
+    ${radio("nb-res", "2160", String(b.maxRes), "4K", "Picks 4K when there is one, 1080p otherwise. Big files.", false)}
+    ${toggle("nb-lang", b.lang !== "any", "English first", "English audio: foreign-language releases go to the bottom, and multi-language files switch to the English track.")}
+    ${toggle("nb-subs", b.subs !== "off", "English subtitles on", "Uses the file's own English subtitles, or finds English ones online. Green on the remote turns them off.")}
+    ${toggle("nb-next", b.autoNext, "Play the next episode automatically", "A countdown in the last 20 seconds, then the next episode starts by itself.")}
+  </div>`;
+}
+function basicCollect() {
+  if (!$("nb-addons")) return null;
+  return {
+    streamAddons: $("nb-addons").value.split(/\s+/).filter(Boolean),
+    maxRes: Number(document.querySelector('input[name="nb-res"]:checked')?.value || 2160),
+    lang: document.querySelector('input[name="nb-lang"]')?.checked === false ? "any" : "en",
+    autoNext: document.querySelector('input[name="nb-next"]')?.checked !== false,
+    subs: document.querySelector('input[name="nb-subs"]')?.checked === false ? "off" : "eng",
+    scrapers: Object.fromEntries((state.basicCfg?.extras || []).map((x) => [x.id, document.querySelector(`input[name="nb-x-${x.id}"]`)?.checked !== false]))
+  };
+}
+
+function quickAccess(kind, appName = "Nuvio") {
   if (kind !== "samsung") return "";
-  return `<h3>Make Nuvio one press away</h3><p class="small muted">Samsung remotes' Netflix and Prime buttons can't be reassigned, so these get closest.</p>
+  return `<h3>Make ${appName} one press away</h3><p class="small muted">Samsung remotes' Netflix and Prime buttons can't be reassigned, so these get closest.</p>
     <ol class="howto">
-      <li><span>Press <b>Home</b>, highlight <b>Nuvio</b>, press <b>Down</b> (or hold OK) and choose <b>Move</b>. Put it first in the bar.</span></li>
-      <li><span>Settings → General → Smart Features: turn on <b>Autorun Last App</b>. If Nuvio was on when the TV went off, it comes back in Nuvio.</span></li>
+      <li><span>Press <b>Home</b>, highlight <b>${appName}</b>, press <b>Down</b> (or hold OK) and choose <b>Move</b>. Put it first in the bar.</span></li>
+      <li><span>Settings → General → Smart Features: turn on <b>Autorun Last App</b>. If ${appName} was on when the TV went off, it comes back in ${appName}.</span></li>
       <li><span>Same page: turn off <b>Autorun Smart Hub</b>, so the Home bar doesn't pop up over it at power-on.</span></li></ol>`;
 }
 function nuvioTips() {
@@ -750,6 +787,7 @@ function bindPlan() {
   bindLooks((id) => { c.look = id; render(); });
   { const el = document.querySelector('input[name="onstart"]'); if (el) el.onchange = () => { c.openOnStart = el.checked ? (c.nuvio === "nuvio-legacy-android" ? "space.nuvio.nativelegacy" : "com.nuvio.tv") : ""; }; }
   $("variant")?.addEventListener("change", (e) => { c.legacyVariant = e.target.value; });
+  document.querySelectorAll('input[name="sapp"]').forEach((el) => el.onchange = () => { const keep = basicCollect(); if (keep) Object.assign(state.basicCfg, keep); c.app = el.value; render(); });
   $("review-btn")?.addEventListener("click", openReview);
   $("undo-btn")?.addEventListener("click", startUndo);
 }
@@ -955,6 +993,13 @@ function orsayEvent(payload) {
 async function startRun() {
   const s = state.summary;
   const choices = { ...state.choices };
+  if (s.platform === "samsung" && choices.app && choices.app !== "legacy") {
+    const patch = basicCollect();
+    if (patch) {
+      try { state.basicCfg = await invoke("basic:setConfig", patch); } catch (e) { toast(e.message, 5000); return; }
+    }
+    if (!state.basicCfg?.streamAddons?.length) { toast("Add at least one stream addon link for Nuvio Basic first.", 5000); $("nb-addons")?.focus(); return; }
+  }
   if (s.platform === "android" && choices.nuvio === "custom" && !choices.customApk) { toast("Pick your APK first."); return; }
   try {
     state.log = [];
@@ -1270,6 +1315,7 @@ async function openSettings() {
     <h3>Updates</h3><button class="key" id="update-check"><span class="glyph">↑</span><span class="grow"><span class="title">Check for updates</span><span class="sub">${state.update?.available ? `TV Setup ${esc(state.update.version)} is ready` : `You have ${esc(state.info.version)}${state.info.settings?.updateCheckedAt ? `, checked ${esc(relTime(state.info.settings.updateCheckedAt))}` : ""}`}</span></span><span class="chev">›</span></button>
     <h3>About</h3><p class="small muted">TV Setup ${esc(state.info.version)}. Horizon Home from Horizon Home Kit (MIT). Debloat lists and minimal home screen from CleanYourTV (MIT, ${esc(state.info.lists.count)} tested lists). Nuvio Legacy by iqui27. Nuvio by NuvioMedia. <a class="link" href="legacy-installer.html?t=${encodeURIComponent(token)}">Old Samsung installer</a></p>`, () => {});
   const save = async () => { state.info.settings = await invoke("settings:set", { autoPrepare: document.querySelector('[name="set-auto"]').checked, prepareAllPlatforms: document.querySelector('[name="set-all"]').checked }); };
+
   document.querySelector('[name="set-auto"]').onchange = save; document.querySelector('[name="set-all"]').onchange = save;
   document.querySelector('[name="set-oled"]').onchange = async (e) => { state.info.settings = await invoke("settings:set", { oledUi: e.target.checked }); document.body.classList.toggle("oled", e.target.checked); };
   $("bk-export").onclick = async () => {

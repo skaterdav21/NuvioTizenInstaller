@@ -60,6 +60,8 @@ jobs:
           sed -n '/<script>/,/<\/script>/p' nodejs-project/ui/index.html | sed '1d;$d' > /tmp/ui.js
           node --check /tmp/ui.js
           node --check nodejs-project/orsay/nuvio_lite/app.js
+          node --check nodejs-project/tizen/nuvio_basic/app.js
+          node --check nodejs-project/tizen/nuvio_basic/core.js
           node --input-type=module --check < orsay/relay-worker.js
 
       - name: Tests (mock Android TV, LG TV, ADB)
@@ -76,6 +78,7 @@ jobs:
           node tests/test-looks.js
           node tests/test-lg-root.js
           node tests/test-self-update.js
+          node tests/test-nuvio-basic.js
 
       - name: Prepare signing key
         env:
@@ -153,6 +156,8 @@ jobs:
           mkdir -p dist
           cp out/*-aligned-signed.apk dist/NuvioTizenInstaller.apk
           cp out/*-aligned-signed.apk "dist/TVSetup-${{ steps.ver.outputs.version }}.apk"
+          NB=$(grep -oP 'const VERSION = "\K[0-9.]+' nodejs-project/src/platforms/nuvio-basic.js)
+          echo "{\"app\":\"Nuvio Basic\",\"version\":\"$NB\"}" > "dist/nuvio-basic-$NB.json"
           rm -f "$RUNNER_TEMP/signing.jks"
 
       - uses: actions/upload-artifact@v4
@@ -168,7 +173,7 @@ jobs:
         run: |
           TAG="v${{ steps.ver.outputs.version }}"
           gh release delete "$TAG" --yes --cleanup-tag 2>/dev/null || true
-          gh release create "$TAG" dist/*.apk --title "TV Setup $TAG" --notes-file CHANGELOG.md --latest
+          gh release create "$TAG" dist/*.apk dist/nuvio-basic-*.json --title "TV Setup $TAG" --notes-file CHANGELOG.md --latest
 
   # iPad / iPhone: the same engine in an iOS shell (nodejs-mobile + WKWebView), built unsigned.
   # Sideloadly, AltStore or SideStore sign the IPA with your Apple ID when they install it.

@@ -5,6 +5,7 @@
 const store = require("../core/store");
 const scan = require("../core/scan");
 const { yearFromModel } = require("./samsung-year");
+const nuvioBasic = require("./nuvio-basic");
 
 let handlers = null;
 function init(handlerMap) {
@@ -53,25 +54,38 @@ async function inspect({ ip }) {
     // 2017 and older: no Nuvio build runs there, so the UI offers the streaming-stick route instead.
     age,
     tooOld: Boolean(age.year && age.year < 2018) || Boolean(info.legacy),
-    recommendations: { nuvio: "legacy", legacyVariant: guessed }
+    recommendations: { nuvio: "legacy", legacyVariant: guessed, app: saved?.choices?.app || "legacy" },
+    apps: APPS
   };
 }
 
-function stepsFor() {
-  return [
+const APPS = { legacy: "Nuvio Legacy", basic: "Nuvio Basic", both: "Nuvio Legacy + Nuvio Basic" };
+
+function appChoice(choices) {
+  return ["legacy", "basic", "both"].includes(choices?.app) ? choices.app : "legacy";
+}
+
+function stepsFor(choices = {}) {
+  const app = appChoice(choices);
+  const first = app === "basic" ? "Nuvio Basic" : "Nuvio Legacy";
+  const steps = [
     { id: "connect", label: "Connect to the TV" },
     { id: "cert", label: "Samsung certificate for this TV" },
-    { id: "upload", label: "Upload Nuvio Legacy" },
-    { id: "install", label: "Install on the TV" },
-    { id: "finish", label: "Open Nuvio" }
+    { id: "upload", label: `Upload ${first}` },
+    { id: "install", label: `Install ${first} on the TV` }
   ];
+  if (app === "both") steps.push({ id: "basic", label: "Build and install Nuvio Basic" });
+  steps.push({ id: "finish", label: app === "legacy" ? "Open Nuvio" : "Open Nuvio Basic" });
+  return steps;
 }
 
 async function run({ ip, choices }, job) {
-  const steps = Object.fromEntries(stepsFor().map((def) => [def.id, job.step(def.id)]));
+  const app = appChoice(choices);
+  const first = app === "basic" ? "basic" : "legacy";
+  const steps = Object.fromEntries(stepsFor(choices).map((def) => [def.id, job.step(def.id)]));
   let current = "connect";
   const begin = (id, detail = "") => {
-    const order = stepsFor().map((def) => def.id);
+    const order = stepsFor(choices).map((def) => def.id);
     for (const earlier of order.slice(0, order.indexOf(id))) {
       if (steps[earlier].status === "running" || steps[earlier].status === "waiting" || steps[earlier].status === "pending") steps[earlier].done();
     }
@@ -100,10 +114,11 @@ async function run({ ip, choices }, job) {
     }
   };
 
+  const basicConfig = app === "legacy" ? null : await nuvioBasic.getConfig();
   const result = await handlers.get("installer:run")(event, {
     platform: "samsung",
     action: "install",
-    options: { app: "legacy", ip, mode: "simple", legacyVariant: choices.legacyVariant || "auto", samsungCert: { auto: true } }
+    options: { app: first, ip, mode: "simple", legacyVariant: choices.legacyVariant || "auto", samsungCert: { auto: true }, basicConfig }
   });
   if (!result?.ok) {
     const failing = Object.values(steps).find((step) => step.status === "running" || step.status === "waiting") || steps[current];
@@ -111,16 +126,38 @@ async function run({ ip, choices }, job) {
     throw new Error(result?.error || "Install failed");
   }
   for (const id of ["connect", "cert", "upload", "install"]) if (steps[id].status !== "done") steps[id].done();
-  // Launch: the install flow already opens the app when it can; make sure it's marked.
-  if (steps.finish.status !== "done") {
-    begin("finish", "Opening Nuvio…");
-    const launched = await handlers.get("installer:run")({ sender: { send: (_c, p) => job.log(String(p?.text || "")) } }, {
-      platform: "samsung", action: "launch", options: { app: "legacy", ip, mode: "simple", samsungCert: { auto: true } }
-    }).catch(() => null);
-    steps.finish.done(launched?.ok ? "Nuvio is opening on the TV" : "Installed. Open Nuvio from the TV's apps.");
+
+  // Both: Nuvio Basic goes on second, over the connection and certificate that just worked.
+  if (app === "both") {
+    steps.basic.start("Building Nuvio Basic with your addons…");
+    const second = await handlers.get("installer:run")({
+      sender: {
+        send: (_channel, payload) => {
+          const text = String(payload?.text || "");
+          job.log(text, payload?.type || "info");
+          if (/Uploading to TV: (\d+)%/.test(text)) steps.basic.progress(Number(text.match(/(\d+)%/)[1]) / 100, "Uploading");
+          else if (/vd_appinstall|Installing on the TV/.test(text)) steps.basic.detail("Installing…");
+        }
+      }
+    }, {
+      platform: "samsung", action: "install",
+      options: { app: "basic", ip, mode: "simple", samsungCert: { auto: true }, basicConfig }
+    });
+    if (second?.ok) steps.basic.done("Installed");
+    else steps.basic.fail(second?.error || "Nuvio Basic install failed");
   }
-  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant } });
+
+  const launchApp = app === "legacy" ? "legacy" : "basic";
+  const name = launchApp === "basic" ? "Nuvio Basic" : "Nuvio";
+  if (steps.finish.status !== "done") {
+    begin("finish", `Opening ${name}…`);
+    const launched = await handlers.get("installer:run")({ sender: { send: (_c, p) => job.log(String(p?.text || "")) } }, {
+      platform: "samsung", action: "launch", options: { app: launchApp, ip, mode: "simple", samsungCert: { auto: true } }
+    }).catch(() => null);
+    steps.finish.done(launched?.ok ? `${name} is opening on the TV` : `Installed. Open ${name} from the TV's apps.`);
+  }
+  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant, app } });
   return { deviceKey: `samsung-${ip}` };
 }
 
-module.exports = { init, inspect, run, stepsFor, variantFromModel, VARIANTS };
+module.exports = { init, inspect, run, stepsFor, variantFromModel, VARIANTS, APPS };

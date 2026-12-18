@@ -42,6 +42,8 @@ const plexAppIds = ["PlexTizen1.plex", "PlexTizen1"];
 // Nuvio Legacy: native C/SDL2 build (iqui27/nuvio-native-legacy), shipped as unsigned TPKs per Tizen generation.
 const legacyRepo = "iqui27/nuvio-native-legacy";
 const legacyAppIds = ["NuvioTV002.Nuvio", "NuvioTV002"];
+const nuvioBasic = require("./platforms/nuvio-basic");
+const basicAppIds = nuvioBasic.APP_IDS;
 const legacyVariants = {
   "40": { pattern: /-NuvioTpk40\.tpk$/i, label: "Tizen 4 / 5 / 5.5 (2018-2020)" },
   "60": { pattern: /-NuvioTpk60\.tpk$/i, label: "Tizen 6 (2021)" },
@@ -2463,7 +2465,7 @@ async function signTizenPackageWithStudioProfile(event, packagePath, profileName
 
 async function prepareSamsungPackage(event, transport, packagePath, options = {}) {
   // The Nuvio id normalization and companion-service checks don't apply to the Plex package.
-  const isNuvio = options.app !== "plex" && options.app !== "legacy";
+  const isNuvio = options.app !== "plex" && options.app !== "legacy" && options.app !== "basic";
   if (isNuvio) {
     packagePath = await normalizeSamsungPackageMetadata(event, packagePath);
   }
@@ -2641,12 +2643,22 @@ async function launchSamsungApp(event, transport, identifiers) {
   throwIfSamsungOutputFailed(output, "Samsung app launch failed");
 }
 
+async function buildBasicPackage(event, options) {
+  const built = await nuvioBasic.build(options.basicConfig || null, path.join(app.getPath("userData"), "tvsetup", "basic"));
+  emit(event, { type: "info", text: `Built Nuvio Basic ${nuvioBasic.VERSION} with ${built.addons} stream addon${built.addons === 1 ? "" : "s"}.` });
+  if (!built.addons) emit(event, { type: "info", text: "Nuvio Basic has no stream addons yet, so it will show menus but find no sources. Add your addon links and run setup again." });
+  return built.path;
+}
+
 async function runSamsung(event, action, options) {
   const ip = requireValue(options.ip, "IP Samsung TV");
   const isPlex = options.app === "plex";
   const isLegacy = options.app === "legacy";
+  const isBasic = options.app === "basic";
   const configuredIds = isPlex
     ? tizenIdentifierCandidates(plexAppIds)
+    : isBasic
+      ? tizenIdentifierCandidates(basicAppIds)
     : isLegacy
       ? tizenIdentifierCandidates(legacyAppIds)
       : tizenIdentifierCandidates(config.tizen.appId, config.tizen.packageId, config.tizen.appIds);
@@ -2668,6 +2680,8 @@ async function runSamsung(event, action, options) {
 
     const packagePath = isPlex
       ? bundledPlexPackagePath
+      : isBasic
+        ? await buildBasicPackage(event, options)
       : isLegacy
         ? (legacyResolved = await resolveLegacyPackage(event, transport, options.legacyVariant, ip)).packagePath
         : options.packagePath || await resolveReleaseAsset(event, "tizen", options.releaseId);

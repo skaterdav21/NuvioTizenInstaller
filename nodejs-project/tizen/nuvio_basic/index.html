@@ -1,0 +1,79 @@
+<!DOCTYPE html>
+<html>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=1920, user-scalable=no">
+<title>Nuvio Basic</title>
+<link rel="stylesheet" href="style.css">
+<script src="$WEBAPIS/webapis/webapis.js"></script>
+<script src="config.js"></script>
+<script src="core.js"></script>
+</head>
+<body>
+<object id="avplayer" type="application/avplayer"></object>
+<video id="h5video"></video>
+<div id="ui">
+  <div id="topbar">
+    <div id="brand"><b>NUVIO</b><span>basic</span></div>
+    <div id="nav"><span class="nav" data-go="home">Home</span><span class="nav" data-go="search">Search</span><span class="nav" data-go="settings">Settings</span></div>
+    <div id="clock"></div>
+  </div>
+
+  <div id="home" class="screen">
+    <div id="hero">
+      <div id="heroImg" class="bg"></div><div class="shade"></div>
+      <div id="heroText"><div id="heroLogo"></div><div id="heroMeta" class="meta"></div><div id="heroDesc" class="desc"></div></div>
+    </div>
+    <div id="homeRows" class="rowsWrap"><div class="rowsInner"></div></div>
+  </div>
+
+  <div id="detail" class="screen hidden">
+    <div id="dBg" class="bg"></div><div class="shade full"></div>
+    <div id="dBody">
+      <div id="dLogo"></div>
+      <div id="dMeta" class="meta"></div>
+      <div id="dDesc" class="desc"></div>
+      <div id="dBtns"></div>
+      <div id="dSeasons"></div>
+      <div id="dEps"></div>
+    </div>
+  </div>
+
+  <div id="search" class="screen hidden">
+    <div id="sBox"><span id="sQuery"></span><span class="caret"></span></div>
+    <div id="sKeys"></div>
+    <div id="sHint" class="hint"></div>
+    <div id="sRows" class="rowsWrap"><div class="rowsInner"></div></div>
+  </div>
+
+  <div id="sources" class="screen hidden">
+    <div id="srcHead"></div>
+    <div id="srcList"></div>
+    <div class="hint" id="srcHint">OK plays it. Back returns.</div>
+  </div>
+
+  <div id="settings" class="screen hidden">
+    <h1>Settings</h1>
+    <div id="setList"></div>
+    <div id="setInfo" class="hint"></div>
+  </div>
+</div>
+
+<div id="subs"></div>
+<div id="osd" class="hidden">
+  <div id="osdTop"><span id="osdSrc"></span><span id="osdClock"></span></div>
+  <div id="osdBottom">
+    <div id="osdTitle"></div><div id="osdSub"></div>
+    <div id="osdBar"><i id="osdFill"></i><b id="osdSeek"></b></div>
+    <div id="osdTimes"><span id="osdPos"></span><span id="osdLeft"></span></div>
+    <div id="osdKeys"></div>
+  </div>
+</div>
+<div id="paused" class="hidden">II</div>
+<div id="picked" class="hidden"></div>
+<div id="upnext" class="hidden"></div>
+<div id="loading" class="hidden"><div class="spin"></div><div id="loadingText"></div></div>
+<div id="toast" class="hidden"></div>
+<script src="app.js"></script>
+</body>
+</html>

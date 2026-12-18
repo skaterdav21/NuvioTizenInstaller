@@ -1,15 +1,56 @@
-## 1.13.0
+## 1.15.0
+
+Two lines of work came together. 1.12 to 1.14 had been released twice under the same numbers, once with Nuvio Basic and once with the LG, iPad and self-update work; 1.15 has all of it.
+
+- **Everything in one app:** Nuvio Basic 1.2 for Samsung (best-source card, English audio and subtitles, next episode by itself), LG TV Home **only when you press Home**, the iPad/iPhone app, and self-update.
+- **One updater.** The update banner downloads the new version inside TV Setup and opens Android's installer (no Chrome step). Saved TVs and the Samsung certificate stay. On iPad, AltStore/SideStore pick up new versions from TV Setup's source.
+- From 1.15 on, every release goes up by one number from main, so the update check always sees it.
+
+## 1.13.0 (LG, iPad, self-update)
 
 - **TV Setup updates itself from GitHub.** When a new version is out, a banner on the home screen says so (checked when the app opens, at most every 6 hours). Tap it, then **Download and install**: the APK downloads with progress and Android's installer opens. The first time, Android asks you to allow TV Setup to install apps; allow it and tap **Install** again. Your saved TVs and settings stay. **Settings → Check for updates** checks right away.
 - **iPad and iPhone:** sideloaded apps can't replace themselves, so the same banner offers **Add to AltStore** or **Add to SideStore**. Add TV Setup's source once and the store app shows each new version and keeps it signed. Source link: https://github.com/skaterdav21/NuvioTizenInstaller/releases/latest/download/altstore-source.json
 - Updates need this version installed by hand once; after that they come through the app.
 
-## 1.12.0
+## 1.12.0 (LG, iPad, self-update)
 
 - **LG TV Home: only when you press Home.** New switch, on by default: TV Home no longer opens about 20 seconds after power-on (which also covered whatever was on the HDMI input, like a streaming box), and it closes itself once an app or input takes over, so backing out of an app or turning the TV on never lands on it. It comes back only when you press Home (or open its app tile). The TV just stays on whatever was last on screen.
 - Already set up? On the LG's page, **When TV Home opens → Only when I press Home** applies it in about 20 seconds without re-running setup. It removes the power-on script and leaves your Home button mapping alone. **Keep it in the background** brings back the old behaviour.
 - Works on rooted LG TVs and on Developer Mode LG TVs.
 - **TV Setup for iPad and iPhone.** Each release now also has **TVSetup.ipa**: the same app (same engine, same screens) for iPadOS/iOS 14 and newer, to sideload with Sideloadly, AltStore or SideStore. Allow Local Network on first launch so it can find your TVs. Samsung sign-in opens in an in-app Safari view; backups save to Files → On My iPad → TV Setup. Keep the app on screen while a setup runs, since iOS pauses apps in the background.
+
+## 1.14.0 (Nuvio Basic)
+
+- **TV Setup checks for its own updates.** When a newer version is out, a card at the top of the home screen says what's new with a **Download update** button. Chrome downloads it; tap **Open**, then **Update**. Saved TVs and the Samsung certificate stay. You can also check any time under Settings, **Updates**.
+- **Nuvio Basic 1.2:**
+  - **"Best source picked" card** when playback starts: quality, file size, English audio and subtitles, the scraper, and how many sources it chose from. If the first source fails it says it switched to the next best one, and if you chose one yourself it says so.
+  - **English subtitles on by default.** It uses the file's own English subtitles, or finds English ones online when the file has none. **Green** on the remote switches them off and on, and the choice is remembered. There's a toggle for this in Samsung setup and in the TV's Settings.
+  - **English audio by default**, as before: multi-language files switch to the English track.
+  - **Update notice on the TV.** Nuvio Basic checks for a newer version and tells you once, with a line in its Settings on how to install it from the phone.
+  - Subtitles move up when the player controls are showing, so they're never hidden.
+
+## 1.13.0 (Nuvio Basic)
+
+Nuvio Basic 1.1, from Maggie's first week with it:
+
+- **Next episode plays by itself.** A countdown card shows for the last 20 seconds, then the next episode starts. It also works when the TV never reports that the file ended (common on Samsung), and if the best source for the next episode can't be picked, it plays the next one with a link instead of giving up.
+- **Simpler source picking.** It just takes a 1080p English source that's ready to play. Files that might be another episode, multi-season packs and other edge cases now only move down the list instead of being thrown out. 4K is a setting if you want it.
+- **File sizes everywhere:** in the source list, while starting, and on the player.
+- **More scrapers.** TorrentsDB and Comet are added automatically from the debrid key in your Torrentio link (toggles under Nuvio Basic in Samsung setup).
+- **No waiting on a slow scraper.** Once one scraper answers, the others get 5 more seconds, then playback starts with what's there.
+- Fixed "Buffering…" staying on screen after buffering finished.
+
+## 1.12.0 (Nuvio Basic)
+
+- **Nuvio Basic for Samsung TVs (2018 and newer).** A second, simpler Nuvio you can install instead of Nuvio Legacy, or next to it. On the Samsung setup screen, **Which Nuvio** offers Nuvio Legacy, Nuvio Basic or Both. Nuvio Basic is built for "it just plays the right thing":
+  - **Always the episode you picked.** Every lookup uses the exact episode, and any source whose file names a different episode is thrown out, so autoplay can't jump to the wrong show or episode.
+  - **English first.** Foreign-only releases (by tag or flag) go to the bottom, and multi-language files switch to the English audio track by themselves.
+  - **Skips files Samsung TVs can't play right:** Dolby Vision-only (purple/green picture), DTS and TrueHD audio (no sound), AV1, cams, and debrid files that aren't downloaded yet.
+  - **Moves on by itself.** If a source fails or won't start within 35 seconds, the next good one plays. If one drops mid-episode, another picks up at the same spot.
+  - **Next episode from the same release** (same quality and group as the one you were watching), with a 10 second countdown at the end, or **OK** on the card during the credits.
+  - Netflix-style home rows with Continue Watching, seasons and episodes with watched progress, search with an on-screen keyboard, a source list with the reason for each pick, and Settings for 4K/1080p, language and autoplay. Remote: arrows skip (presses add up into one seek), **Yellow** audio, **Green** subtitles, **Blue** another source, **Red** next episode.
+  - No Nuvio account: it uses your addon links (filled in from the Older Samsung list if you set one there) and keeps Continue Watching on the TV. Nuvio Legacy is still the one to pick for account sync.
+- Samsung's "one press away" guide now names the app you chose.
 
 ## 1.11.0
 
