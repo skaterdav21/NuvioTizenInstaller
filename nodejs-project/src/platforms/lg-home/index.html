@@ -44,16 +44,45 @@
 // TILES is filled in by TV Setup on the phone with the apps actually installed on this TV.
 var TILES = /*TILES*/[{"id":"space.nuvio.native.legacy","name":"Nuvio","sub":"Movies & shows","color":"#3e7bfa","hero":true},{"id":"com.webos.app.hdmi1","name":"HDMI 1","sub":"Input","color":"#4a5160","group":"inputs"}]/*END*/;
 
-function luna(uri, params) {
+// Home button only: TV Home closes once something else is on screen, so webOS has nothing to fall
+// back to when you leave an app, switch inputs or turn the TV on. Only the Home button brings it back.
+var HOME_ONLY = /*HOMEONLY*/true/*ENDHOMEONLY*/;
+
+var bridges = [];
+function luna(uri, params, onOk) {
   try {
     var bridge = new PalmServiceBridge();
+    bridges.push(bridge); // keep a reference until it answers
     bridge.onservicecallback = function (msg) {
-      try { var r = JSON.parse(msg); if (r.returnValue === false) toast(r.errorText || "Couldn't open that"); } catch (e) {}
+      bridges.splice(bridges.indexOf(bridge), 1);
+      try {
+        var r = JSON.parse(msg);
+        if (r.returnValue === false) toast(r.errorText || "Couldn't open that");
+        else if (onOk) onOk(r);
+      } catch (e) {}
     };
     bridge.call(uri, JSON.stringify(params || {}));
   } catch (e) { toast("Open from a webOS TV"); }
 }
-function launch(tile) { luna("luna://com.webos.applicationManager/launch", { id: tile.id }); }
+function closeHome() { try { window.close(); } catch (e) {} }
+var NO_VISIBILITY = typeof document.hidden === "undefined" && typeof document.webkitHidden === "undefined";
+// Older webOS without the visibility API: assume an app that opened is covering TV Home.
+function hiddenNow() { return NO_VISIBILITY || document.hidden || document.webkitHidden; }
+var closeTimer = null;
+function closeSoon(ms, onlyIfHidden) {
+  if (!HOME_ONLY) return;
+  clearTimeout(closeTimer);
+  closeTimer = setTimeout(function () { if (!onlyIfHidden || hiddenNow()) closeHome(); }, ms);
+}
+function launch(tile) {
+  // Once the app or input is open, TV Home steps out of the way instead of waiting in the background.
+  luna("luna://com.webos.applicationManager/launch", { id: tile.id }, function () { closeSoon(2500, true); });
+}
+function onVisibility() { if (hiddenNow()) closeSoon(1500, true); else clearTimeout(closeTimer); }
+document.addEventListener("visibilitychange", onVisibility);
+document.addEventListener("webkitvisibilitychange", onVisibility);
+// Home pressed again while TV Home was still open: stay.
+document.addEventListener("webOSRelaunch", function () { clearTimeout(closeTimer); });
 
 function toast(text) {
   var el = document.getElementById("toast");

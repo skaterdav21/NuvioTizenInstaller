@@ -245,7 +245,8 @@ async function run({ ip, choices, passphrase }, job) {
         const tiles = lgHome.chooseTiles(present, { listWorked: present.size >= 3 });
         job.log(`TV Home tiles: ${tiles.map((tile) => tile.name).join(", ")}`);
         step.detail("Building TV Home…");
-        const ipk = lgHome.buildIpk(tiles);
+        const homeOnly = choices.homeOnly !== false;
+        const ipk = lgHome.buildIpk(tiles, { homeOnly });
         // Android apps can't write to /tmp; use the app's own temp folder.
         const tempDir = require("../electron-shim").app.getPath("temp");
         fs.mkdirSync(tempDir, { recursive: true });
@@ -256,8 +257,8 @@ async function run({ ip, choices, passphrase }, job) {
         } finally {
           fs.rmSync(tmp, { force: true });
         }
-        let bootNote = "";
-        if (choices.bootHome) {
+        let bootNote = homeOnly ? " It opens only from the Home button or its app tile." : "";
+        if (choices.bootHome && !homeOnly) {
           if (await detectRoot(client)) {
             await setBootHome(client, true);
             bootNote = " It opens by itself when the TV turns on.";
@@ -281,9 +282,54 @@ async function run({ ip, choices, passphrase }, job) {
     await job.run("finish", async () => {
       const openHome = choices.home !== false && job.step("home").status === "done";
       await launchApp(client, openHome ? lgHome.HOME_ID : NUVIO_ID);
-      await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg", ip, lastSetup: Date.now(), choices: { nuvio: choices.nuvio, home: choices.home, bootHome: choices.bootHome } });
+      await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg", ip, lastSetup: Date.now(), choices: { nuvio: choices.nuvio, home: choices.home, homeOnly: choices.homeOnly !== false, bootHome: Boolean(choices.bootHome) && choices.homeOnly === false } });
       return openHome ? "TV Home is open on the TV" : "Nuvio is opening on the TV";
     }, { optional: true });
+  } finally {
+    client?.end();
+  }
+  return { deviceKey };
+}
+
+// Device-page switch: "Only when I press Home" (Developer Mode TVs). Rebuilds TV Home with or
+// without the self-close and, on rooted TVs, removes the power-on script when it's turned on.
+function homeOnlySteps() {
+  return [{ id: "connect", label: "Connect to the TV" }, { id: "home", label: "Update TV Home" }, { id: "boot", label: "Power-on behaviour" }];
+}
+async function setHomeOnly({ ip, passphrase, enabled = true }, job) {
+  const deviceKey = `lg-${ip}`;
+  const saved = (await store.getDevice(deviceKey))?.lg || {};
+  let client;
+  await job.run("connect", async (step) => {
+    step.detail("Getting the TV's key…");
+    const key = await fetchKey(ip).catch((error) => { if (saved.key) return saved.key; throw error; });
+    if (!(passphrase || saved.passphrase)) throw new Error("Re-run setup for this TV once so the app has its Developer Mode passphrase.");
+    client = await connect(ip, key, passphrase || saved.passphrase);
+    return "Connected";
+  });
+  try {
+    await job.run("home", async (step) => {
+      const present = await lgHome.detectApps(exec, client);
+      const tiles = lgHome.chooseTiles(present, { listWorked: present.size >= 3 });
+      const tempDir = require("../electron-shim").app.getPath("temp");
+      fs.mkdirSync(tempDir, { recursive: true });
+      const tmp = require("node:path").join(tempDir, `tvhome-${Date.now()}.ipk`);
+      fs.writeFileSync(tmp, lgHome.buildIpk(tiles, { homeOnly: enabled }));
+      try {
+        await installIpk(client, tmp, (sent, total) => step.progress(sent / total * 0.9, "Installing TV Home…"));
+      } finally {
+        fs.rmSync(tmp, { force: true });
+      }
+      return enabled ? "TV Home now closes when you leave it" : "TV Home stays open in the background again";
+    });
+    await job.run("boot", async () => {
+      if (!enabled) return "Unchanged";
+      if (!(await detectRoot(client).catch(() => false))) return "Nothing to change (only rooted TVs can open it at power-on)";
+      await setBootHome(client, false);
+      return "TV Home no longer opens at power-on";
+    }, { optional: true });
+    const device = await store.getDevice(deviceKey);
+    await store.saveDevice({ id: deviceKey, choices: { ...(device?.choices || {}), homeOnly: enabled, ...(enabled ? { bootHome: false } : {}) } });
   } finally {
     client?.end();
   }
@@ -307,4 +353,4 @@ async function extendAll(log = () => {}) {
   return results;
 }
 
-module.exports = { inspect, run, stepsFor, extendAll, extendSession, fetchKey, connect, exec, installIpk, NUVIO_ID };
+module.exports = { inspect, run, stepsFor, setHomeOnly, homeOnlySteps, extendAll, extendSession, fetchKey, connect, exec, installIpk, NUVIO_ID };

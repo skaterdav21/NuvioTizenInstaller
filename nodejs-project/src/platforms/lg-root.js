@@ -204,12 +204,16 @@ async function inspect({ ip, password }) {
 }
 
 // ---------------------------------------------------------------- take over Home
+// Home button only (default): no power-on launch, and TV Home closes itself when you leave it.
+function homeOnlyOf(choices) { return choices.homeOnly !== false; }
+function bootOf(choices) { return Boolean(choices.bootHome) && !homeOnlyOf(choices); }
+
 function stepsFor(choices) {
   const steps = [{ id: "connect", label: "Connect as root" }];
   if (choices.nuvio !== "skip") steps.push({ id: "nuvio", label: "Install Nuvio Legacy" });
   steps.push({ id: "home", label: "Install TV Home" });
   if (choices.takeHome || Object.values(choices.shortcuts || {}).some(Boolean) || choices.extraKeys?.length) steps.push({ id: "hook", label: "Take over the remote's buttons" });
-  steps.push({ id: "boot", label: choices.bootHome ? "Open TV Home at power-on" : "Power-on behaviour" });
+  steps.push({ id: "boot", label: bootOf(choices) ? "Open TV Home at power-on" : "Power-on behaviour" });
   steps.push({ id: "finish", label: "Open TV Home" });
   return steps;
 }
@@ -250,8 +254,8 @@ async function run({ ip, choices = {}, password }, job) {
     await job.run("home", async (step) => {
       const present = await lgHome.detectApps((c, cmd, o) => lg.exec(c, cmd.replace(/luna-send-pub/g, "luna-send"), o), client);
       const tiles = lgHome.chooseTiles(present, { listWorked: present.size >= 3 });
-      await installBuffer(client, lgHome.buildIpk(tiles), (sent, total) => step.progress(sent / total * 0.8, "Installing TV Home…"));
-      return `TV Home installed with ${tiles.length} tiles`;
+      await installBuffer(client, lgHome.buildIpk(tiles, { homeOnly: homeOnlyOf(choices) }), (sent, total) => step.progress(sent / total * 0.8, "Installing TV Home…"));
+      return `TV Home installed with ${tiles.length} tiles${homeOnlyOf(choices) ? ", opens only from the Home button" : ""}`;
     });
     const wanted = plannedBinds(choices);
     if (stepsFor(choices).some((step) => step.id === "hook")) {
@@ -273,9 +277,9 @@ async function run({ ip, choices = {}, password }, job) {
       });
     }
     await job.run("boot", async () => {
-      if (!choices.bootHome) {
+      if (!bootOf(choices)) {
         await lg.exec(client, `rm -f ${BOOT_SCRIPT}`, { timeoutMs: 8000 });
-        return "LG's normal power-on";
+        return homeOnlyOf(choices) ? "Power-on stays on whatever was last on screen (your onn box, an app)" : "LG's normal power-on";
       }
       const script = `#!/bin/sh\n# TV Setup: open TV Home after the TV starts.\n(sleep 20; luna-send -n 1 luna://com.webos.applicationManager/launch '{"id":"${lgHome.HOME_ID}"}' >/dev/null 2>&1) &\n`;
       await lg.exec(client, `mkdir -p /var/lib/webosbrew/init.d && echo ${Buffer.from(script).toString("base64")} | base64 -d > ${BOOT_SCRIPT} && chmod 755 ${BOOT_SCRIPT}`, { timeoutMs: 10000 });
@@ -283,7 +287,7 @@ async function run({ ip, choices = {}, password }, job) {
     });
     await job.run("finish", async () => {
       await lg.exec(client, `luna-send -n 1 luna://com.webos.applicationManager/launch ${sq(JSON.stringify({ id: lgHome.HOME_ID }))}`, { timeoutMs: 20000 });
-      await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg-rooted", ip, lastSetup: Date.now(), choices: { ...choices } });
+      await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg-rooted", ip, lastSetup: Date.now(), choices: { ...choices, homeOnly: homeOnlyOf(choices), bootHome: bootOf(choices) } });
       return "TV Home is open. Press Home to try it.";
     }, { optional: true });
   } finally {
@@ -306,6 +310,39 @@ async function learnButton({ ip, password, seconds = 12 }) {
   }
 }
 
+// Device-page switch: "Only when I press Home". Rebuilds TV Home with or without the self-close and,
+// when on, removes the power-on script. Leaves the Home button mapping as it is.
+function homeOnlySteps() {
+  return [{ id: "connect", label: "Connect as root" }, { id: "home", label: "Update TV Home" }, { id: "boot", label: "Power-on behaviour" }];
+}
+async function setHomeOnly({ ip, password, enabled = true }, job) {
+  const deviceKey = `lg-${ip}`;
+  let client;
+  await job.run("connect", async () => {
+    client = await connectRoot(ip, { password: password || "alpine" });
+    return "Connected as root";
+  });
+  try {
+    await job.run("home", async (step) => {
+      const present = await lgHome.detectApps((c, cmd, o) => lg.exec(c, cmd.replace(/luna-send-pub/g, "luna-send"), o), client);
+      const tiles = lgHome.chooseTiles(present, { listWorked: present.size >= 3 });
+      await installBuffer(client, lgHome.buildIpk(tiles, { homeOnly: enabled }), (sent, total) => step.progress(sent / total * 0.9, "Installing TV Home…"));
+      return enabled ? "TV Home now closes when you leave it" : "TV Home stays open in the background again";
+    });
+    await job.run("boot", async () => {
+      if (!enabled) return "Unchanged (re-run setup to open TV Home at power-on)";
+      await lg.exec(client, `rm -f ${BOOT_SCRIPT}`, { timeoutMs: 8000 });
+      return "TV Home no longer opens at power-on";
+    });
+    const device = await store.getDevice(deviceKey);
+    const choices = { ...(device?.choices || {}), homeOnly: enabled, ...(enabled ? { bootHome: false } : {}) };
+    await store.saveDevice({ id: deviceKey, choices });
+  } finally {
+    client?.end();
+  }
+  return { deviceKey };
+}
+
 async function undo({ ip, password }) {
   const deviceKey = `lg-${ip}`;
   const record = (await store.getDevice(deviceKey))?.lgRoot || {};
@@ -322,4 +359,4 @@ async function undo({ ip, password }) {
   }
 }
 
-module.exports = { init, rootOutlook, inspect, run, stepsFor, plannedBinds, learnButton, undo, connectRoot, BUTTONS, INPUTHOOK_ID, KEYBINDS, BOOT_SCRIPT };
+module.exports = { init, rootOutlook, inspect, run, stepsFor, setHomeOnly, homeOnlySteps, plannedBinds, learnButton, undo, connectRoot, BUTTONS, INPUTHOOK_ID, KEYBINDS, BOOT_SCRIPT };

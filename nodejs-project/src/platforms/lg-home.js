@@ -8,7 +8,7 @@ const path = require("node:path");
 const zlib = require("node:zlib");
 
 const HOME_ID = "com.tvsetup.home";
-const HOME_VERSION = "1.0.0";
+const HOME_VERSION = "1.1.0";
 
 // Known webOS app ids, in the order they should appear after Nuvio.
 const KNOWN_APPS = [
@@ -163,10 +163,15 @@ function ar(files) {
 }
 
 // Builds the TV Home .ipk with these tiles baked in.
-function buildIpk(tiles, { version = HOME_VERSION } = {}) {
+// homeOnly (default): TV Home closes itself once it's off screen (an app or input took over, or the
+// TV went off), so webOS never falls back to it when you leave an app or turn the TV on. It only
+// comes back when the Home button (or its app tile) opens it.
+function buildIpk(tiles, { version = HOME_VERSION, homeOnly = true } = {}) {
   const template = fs.readFileSync(path.join(__dirname, "lg-home", "index.html"), "utf8");
   const safeTiles = JSON.stringify(tiles.map(({ id, name, sub, color, hero, group }) => ({ id, name, sub: sub || "", color, hero: Boolean(hero), group: group || "" }))).replace(/</g, "\\u003c");
-  const html = template.replace(/\/\*TILES\*\/[\s\S]*?\/\*END\*\//, `/*TILES*/${safeTiles}/*END*/`);
+  const html = template
+    .replace(/\/\*TILES\*\/[\s\S]*?\/\*END\*\//, `/*TILES*/${safeTiles}/*END*/`)
+    .replace(/\/\*HOMEONLY\*\/[\s\S]*?\/\*ENDHOMEONLY\*\//, `/*HOMEONLY*/${homeOnly ? "true" : "false"}/*ENDHOMEONLY*/`);
   const appDir = `./usr/palm/applications/${HOME_ID}`;
   const appinfo = {
     id: HOME_ID,

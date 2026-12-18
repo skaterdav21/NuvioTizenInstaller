@@ -1,3 +1,9 @@
+## 1.12.0
+
+- **LG TV Home: only when you press Home.** New switch, on by default: TV Home no longer opens about 20 seconds after power-on (which also covered whatever was on the HDMI input, like a streaming box), and it closes itself once an app or input takes over, so backing out of an app or turning the TV on never lands on it. It comes back only when you press Home (or open its app tile). The TV just stays on whatever was last on screen.
+- Already set up? On the LG's page, **When TV Home opens → Only when I press Home** applies it in about 20 seconds without re-running setup. It removes the power-on script and leaves your Home button mapping alone. **Keep it in the background** brings back the old behaviour.
+- Works on rooted LG TVs and on Developer Mode LG TVs.
+
 ## 1.11.0
 
 - **Rename a TV (Android TV, Google TV, Shield, onn, Fire TV).** On a saved TV's page, **Rename** sets the name that Cast, Google Home, Bluetooth and your router show. Type a name or tap a room to fill in something like "Bedroom onn". By default TV Setup restarts the TV afterward so Cast and Bluetooth switch to the new name right away (about a minute). Turn that off and they switch at the next restart.

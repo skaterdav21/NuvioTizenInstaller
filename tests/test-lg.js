@@ -117,11 +117,31 @@ const lg = require("../nodejs-project/src/platforms/lg");
   console.log("TV Home tiles:", tiles.map((t) => t.name).join(", "));
   assert.strictEqual(tiles[0].name, "Nuvio");
   assert.ok(tiles.some((t) => t.name === "Plex") && !tiles.some((t) => t.name === "Hulu"), "only installed apps");
-  assert.ok(rootCommands.some((c) => c.includes("/var/lib/webosbrew/init.d/80-tvsetup-home")), "boot script written on a rooted TV");
+  // Default is Home-button-only: even with bootHome asked for, the power-on script is removed, not written.
+  assert.ok(tar.includes("/*HOMEONLY*/true/*ENDHOMEONLY*/"), "TV Home closes itself when left");
+  assert.ok(rootCommands.some((c) => c.includes("rm -f /var/lib/webosbrew/init.d/80-tvsetup-home")), "power-on script removed");
+  assert.ok(!rootCommands.some((c) => c.includes("base64 -d > /var/lib/webosbrew/init.d/80-tvsetup-home")), "no power-on script written");
   assert.ok(commands.some((c) => c.includes('"ipkUrl":"/media/developer/temp/tvsetup.ipk"')), "install called");
   assert.ok(commands.some((c) => c.includes("applicationManager/launch") && c.includes("com.tvsetup.home")), "TV Home opened at the end");
   assert.strictEqual(final.steps.find((s) => s.id === "nuvio").status, "done");
   console.log("steps:", final.steps.map((s) => `${s.id}=${s.status}`).join(" "));
+
+  // Old behaviour on request: power-on script written, TV Home kept around.
+  const jobOld = jobs.createJob("LG old", lg.stepsFor({ nuvio: "skip", home: true, homeOnly: false, bootHome: true }));
+  await lg.run({ ip: "127.0.0.1", choices: { nuvio: "skip", home: true, homeOnly: false, bootHome: true }, passphrase }, jobOld);
+  jobOld.finish({});
+  assert.ok(rootCommands.some((c) => c.includes("base64 -d > /var/lib/webosbrew/init.d/80-tvsetup-home")), "boot script written when asked");
+  const untar = (ipkBuf) => { let o = 8; const m = {}; while (o < ipkBuf.length) { const n = ipkBuf.toString("ascii", o, o + 16).trim(); const z = Number(ipkBuf.toString("ascii", o + 48, o + 58).trim()); m[n] = ipkBuf.subarray(o + 60, o + 60 + z); o += 60 + z + (z % 2); } return zlib.gunzipSync(m["data.tar.gz"]).toString("latin1"); };
+  assert.ok(untar(installs[installs.length - 1]).includes("/*HOMEONLY*/false/*ENDHOMEONLY*/"));
+
+  // Device-page switch back to Home-button-only.
+  const before = rootCommands.length;
+  const jobHo = jobs.createJob("Home only", lg.homeOnlySteps());
+  await lg.setHomeOnly({ ip: "127.0.0.1", enabled: true }, jobHo);
+  jobHo.finish({});
+  assert.ok(untar(installs[installs.length - 1]).includes("/*HOMEONLY*/true/*ENDHOMEONLY*/"), "switch rebuilds TV Home with self-close");
+  assert.ok(rootCommands.slice(before).some((c) => c.includes("rm -f /var/lib/webosbrew/init.d/80-tvsetup-home")), "switch removes power-on script");
+  assert.strictEqual((await store.getDevice("lg-127.0.0.1")).choices.homeOnly, true);
   keyServer.close(); sshServer.close();
   console.log("lg: all checks passed");
   process.exit(0);

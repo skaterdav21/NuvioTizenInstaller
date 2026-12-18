@@ -519,8 +519,8 @@ async function connectNow() {
 
 function defaultChoices(s) {
   if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto" };
-  if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", takeHome: true, bootHome: true, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
-  if (s.platform === "lg") return { nuvio: s.installed?.nuvioVersion ? "default" : "default", home: true, bootHome: Boolean(s.rooted) };
+  if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", takeHome: true, homeOnly: true, bootHome: false, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
+  if (s.platform === "lg") return { nuvio: s.installed?.nuvioVersion ? "default" : "default", home: true, homeOnly: true, bootHome: false };
   const selected = s.debloat.categories.flatMap((c) => c.items.filter((i) => i.selected).map((i) => i.pkg));
   const hz = state.info?.settings?.horizon || {};
   return { nuvio: s.recommendations.nuvio, homeMode: s.recommendations.homeMode, homeStyle: s.recommendations.homeStyle || "clean", debloat: selected, speed: true, smarttube: false, replaceIncompatible: false, dnsBlock: Boolean(hz.nextdnsId) };
@@ -595,7 +595,8 @@ function viewPlan() {
         ${radio("lgvar", "skip", c.nuvio, "Don't reinstall", "Keep the Nuvio that's on the TV.", Boolean(s.installed.nuvioVersion))}</div>
       <div class="group"><div class="head"><b>Take over Home</b><span class="muted">${s.takeover?.home ? "Home already opens TV Home" : "LG's home bar, gone"}</span></div>
         ${toggle("takehome", c.takeHome, "Home button opens TV Home", "TV Home (Nuvio first, your apps and inputs, no ads) replaces LG's home bar. Hold Home or use Settings to reach LG's menus.")}
-        ${toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "Starts about 20 seconds after power-on, once webOS has settled.")}
+        ${toggle("lghomeonly", c.homeOnly, "Only open TV Home when I press Home", "It won't pop up at power-on or when you leave an app or switch inputs. The TV stays on whatever was last on screen, like your streaming box.")}
+        ${c.homeOnly ? "" : toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "Starts about 20 seconds after power-on, once webOS has settled. This also covers your HDMI box if it was on.")}
         ${scOpt("netflix", "Netflix")}${scOpt("prime", "Prime Video")}${scOpt("disney", "Disney+")}
         <div class="opt"><span class="d">Magic Remote button IDs. A different remote can be learnt from the TV's page after this runs.</span></div></div>
       ${nuvioTips()}`;
@@ -608,7 +609,8 @@ function viewPlan() {
       ${radio("lgvar", "skip", c.nuvio, "Don't reinstall", "Just extend Developer Mode and open Nuvio.")}</div>
       <div class="group"><div class="head"><b>Clean home screen</b><span class="muted">${s.installed?.home ? "TV Home is installed; this updates it" : "Nuvio first, only your apps, no ads"}</span></div>
         ${toggle("lghome", c.home, "Install TV Home", "A home screen built from the apps on this TV, plus your HDMI inputs. Opens at the end of setup.")}
-        ${s.rooted ? toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "This TV is rooted, so TV Home can start itself after power-on.")
+        ${toggle("lghomeonly", c.homeOnly, "Only open TV Home when I press Home", "It won't pop up at power-on or when you leave an app or switch inputs. The TV stays on whatever was last on screen, like your streaming box.")}
+        ${s.rooted ? (c.homeOnly ? "" : toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "This TV is rooted, so TV Home can start itself after power-on. This also covers your HDMI box if it was on."))
           : `<div class="opt"><span class="d">LG only lets the Home button open its own screen unless the TV is rooted. The two settings below put TV Home one press away instead.</span></div>`}
       </div>
       ${s.rooted ? "" : `<h3>Make TV Home one press away</h3><ol class="howto">
@@ -668,6 +670,7 @@ function bindPlan() {
   document.querySelectorAll('input[name="lgvar"]').forEach((el) => el.onchange = () => { c.nuvio = el.value; });
   { const el = document.querySelector('input[name="lghome"]'); if (el) el.onchange = () => { c.home = el.checked; }; }
   { const el = document.querySelector('input[name="lgboot"]'); if (el) el.onchange = () => { c.bootHome = el.checked; }; }
+  { const el = document.querySelector('input[name="lghomeonly"]'); if (el) el.onchange = () => { c.homeOnly = el.checked; if (c.homeOnly) c.bootHome = false; render(); }; }
   { const el = document.querySelector('input[name="takehome"]'); if (el) el.onchange = () => { c.takeHome = el.checked; }; }
   document.querySelectorAll("[data-sc]").forEach((el) => el.onchange = () => { c.shortcuts[el.dataset.sc] = el.value; });
   const bindToggle = (name, key) => { const el = document.querySelector(`input[name="${name}"]`); if (el) el.onchange = () => { c[key] = el.checked; }; };
@@ -976,9 +979,11 @@ function openDevice(id) {
     <button class="key" id="dv-setup"><span class="grow"><span class="title">${d.lastSetup ? "Update Nuvio and re-run setup" : "Set up this TV"}</span><span class="sub">Connects, then shows the plan before changing anything</span></span><span class="chev">›</span></button>
     ${d.platform === "android" ? `<button class="key" id="dv-open"><span class="grow"><span class="title">Open Nuvio on the TV</span></span><span class="chev">›</span></button>
       <button class="key" id="dv-rename"><span class="glyph">Aa</span><span class="grow"><span class="title">Rename</span><span class="sub">${d.tvName ? `Called “${esc(d.tvName)}” in Cast, Google Home and Bluetooth` : "Set the name Cast, Google Home and Bluetooth show"}</span></span><span class="chev">›</span></button>` : ""}
+    ${d.platform === "lg" && (d.profile === "lg-rooted" || d.lgHome) ? `<h3>TV Home</h3>
+      <button class="key" id="dv-lghomeonly"><span class="glyph">Hm</span><span class="grow"><span class="title">When TV Home opens</span><span class="sub">${d.choices?.homeOnly === true ? "Only when you press Home" : d.choices?.bootHome ? "At power-on and when you leave an app. Tap to change" : "When you leave an app, too. Tap to change"}</span></span><span class="chev">›</span></button>` : ""}
     ${d.profile === "lg-rooted" ? `<h3>Home takeover</h3>
       <button class="key" id="dv-lglearn"><span class="glyph">Bt</span><span class="grow"><span class="title">Learn a button</span><span class="sub">For remotes whose Home or app buttons use other IDs</span></span><span class="chev">›</span></button>
-      <button class="key" id="dv-lgundo"><span class="glyph">↺</span><span class="grow"><span class="title">Give Home back to LG</span><span class="sub">Removes TV Setup's button mappings and the power-on script</span></span><span class="chev">›</span></button>` : ""}
+      <button class="key" id="dv-lgundo"><span class="glyph">↺</span><span class="grow"><span class="title">Give Home back to LG</span><span class="sub">Removes TV Setup's button mappings and any power-on script</span></span><span class="chev">›</span></button>` : ""}
     ${d.platform === "android" && (d.home || d.choices?.homeStyle === "clean") ? `<h3>Home screen</h3>
       <button class="key" id="dv-look"><span class="glyph">Lk</span><span class="grow"><span class="title">Look</span><span class="sub">${esc(lookName(d.home?.look) || "Plain")}</span></span><span class="chev">›</span></button>
       <button class="key" id="dv-keys"><span class="glyph">Bt</span><span class="grow"><span class="title">Remote buttons</span><span class="sub">${(d.home?.buttons || []).length ? `${d.home.buttons.length} mapped` : "Make a spare button open Nuvio"}</span></span><span class="chev">›</span></button>
@@ -989,6 +994,17 @@ function openDevice(id) {
   $("dv-remove").onclick = async () => { await invoke("device:remove", id); closeSheet(); await refreshInfo(); render(); };
   $("dv-lgundo")?.addEventListener("click", async () => {
     try { await invoke("lgroot:undo", { ip: d.ip }); toast("Home goes back to LG's screen. TV Home stays installed."); closeSheet(); } catch (e) { toast(e.message, 5000); }
+  });
+  $("dv-lghomeonly")?.addEventListener("click", () => {
+    const on = d.choices?.homeOnly === true; // TVs set up before 1.12 had the old always-around TV Home
+    openSheet(`<h2>When TV Home opens</h2><p class="lede">Pick what brings TV Home up on this LG.</p>
+      <button class="key" data-ho="1"><span class="grow"><span class="title">Only when I press Home${on ? " ✓" : ""}</span><span class="sub">Never at power-on, never after leaving an app or switching inputs. The TV stays on whatever was last on screen, like your streaming box.</span></span><span class="chev">›</span></button>
+      <button class="key" data-ho="0"><span class="grow"><span class="title">Keep it in the background${!on ? " ✓" : ""}</span><span class="sub">Backing out of an app lands on TV Home. To also open it at power-on, re-run setup.</span></span><span class="chev">›</span></button>`);
+    document.querySelectorAll("[data-ho]").forEach((el) => el.onclick = async () => {
+      closeSheet();
+      const enabled = el.dataset.ho === "1";
+      try { const { jobId } = await invoke("lg:homeOnly", { ip: d.ip, profile: d.profile, enabled }); state.log = []; state.job = { id: jobId, status: "running", steps: [], title: enabled ? "TV Home: only from the Home button" : "Letting TV Home stay open" }; keepAwake(true); go("run"); } catch (e) { toast(e.message, 5000); }
+    });
   });
   $("dv-lglearn")?.addEventListener("click", async () => {
     openSheet(`<div class="listen"><div class="ring"></div><h2>Press the button now</h2><p class="lede">On the LG remote. Listening for 12 seconds.</p></div>`);
@@ -1001,7 +1017,7 @@ function openDevice(id) {
     document.querySelectorAll("[data-lgt]").forEach((el) => el.onclick = async () => {
       closeSheet();
       const prev = d.choices || {};
-      const choices = { takeHome: prev.takeHome ?? true, bootHome: prev.bootHome ?? true, shortcuts: prev.shortcuts || {}, extraKeys: [...(prev.extraKeys || []).filter((k) => k.code !== found.code), { code: found.code, target: el.dataset.lgt }], nuvio: "skip" };
+      const choices = { takeHome: prev.takeHome ?? true, homeOnly: prev.homeOnly ?? true, bootHome: prev.bootHome ?? false, shortcuts: prev.shortcuts || {}, extraKeys: [...(prev.extraKeys || []).filter((k) => k.code !== found.code), { code: found.code, target: el.dataset.lgt }], nuvio: "skip" };
       try { const { jobId } = await invoke("device:run", { profile: "lg-rooted", ip: d.ip, choices }); state.log = []; state.job = { id: jobId, status: "running", steps: [], title: "Mapping the button" }; keepAwake(true); go("run"); } catch (e) { toast(e.message, 5000); }
     });
   });

@@ -13,6 +13,29 @@ const assets = require("../nodejs-project/src/core/assets");
 const jobs = require("../nodejs-project/src/core/jobs");
 const lgRoot = require("../nodejs-project/src/platforms/lg-root");
 const lgHome = require("../nodejs-project/src/platforms/lg-home");
+const zlib = require("node:zlib");
+
+// TV Home's index.html out of an .ipk (ar -> data.tar.gz -> tar).
+function homeHtml(ipk) {
+  let off = 8;
+  while (off < ipk.length) {
+    const name = ipk.toString("ascii", off, off + 16).trim();
+    const size = parseInt(ipk.toString("ascii", off + 48, off + 58), 10);
+    const body = ipk.subarray(off + 60, off + 60 + size);
+    if (name === "data.tar.gz") {
+      const tar = zlib.gunzipSync(body);
+      for (let t = 0; t < tar.length; ) {
+        const fname = tar.toString("utf8", t, t + 100).replace(/\0.*$/s, "");
+        const fsize = parseInt(tar.toString("ascii", t + 124, t + 136), 8) || 0;
+        if (fname.endsWith("/index.html")) return tar.toString("utf8", t + 512, t + 512 + fsize);
+        t += 512 + Math.ceil(fsize / 512) * 512;
+        if (!fname) break;
+      }
+    }
+    off += 60 + size + (size % 2);
+  }
+  return "";
+}
 
 (async () => {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), "lgroot-"));
@@ -85,6 +108,7 @@ const lgHome = require("../nodejs-project/src/platforms/lg-home");
             const ipk = files["/tmp/tvsetup-root.ipk"];
             const id = ipk.length === hookIpk.length ? "org.webosbrew.inputhook" : lgHome.HOME_ID;
             apps.add(id);
+            if (id === lgHome.HOME_ID) files.homeIpk = ipk;
             stream.write('{"subscribed":true,"returnValue":true}\n');
             setTimeout(() => stream.write('{"details":{"state":"installed"}}\n'), 60);
             return;
@@ -103,7 +127,8 @@ const lgHome = require("../nodejs-project/src/platforms/lg-home");
   assert.ok(authorized.startsWith("ssh-rsa "), "phone key left on the TV");
   assert.deepStrictEqual(logins, ["password"]);
 
-  const choices = { nuvio: "skip", takeHome: true, bootHome: true, shortcuts: { netflix: "nuvio", prime: "", disney: "" } };
+  // Old behaviour first (power-on launch, TV Home kept in the background), then Home-button-only.
+  const choices = { nuvio: "skip", takeHome: true, homeOnly: false, bootHome: true, shortcuts: { netflix: "nuvio", prime: "", disney: "" } };
   const job = jobs.createJob("Take over", lgRoot.stepsFor(choices));
   await lgRoot.run({ ip, choices }, job);
   job.finish({});
@@ -117,6 +142,24 @@ const lgHome = require("../nodejs-project/src/platforms/lg-home");
   assert.deepStrictEqual(binds["428"], { action: "ignore" }, "owner's own binding kept");
   assert.ok(files.boot.includes(lgHome.HOME_ID), "boot script opens TV Home");
   assert.ok(files.launched.includes(lgHome.HOME_ID));
+  assert.ok(homeHtml(files.homeIpk).includes("/*HOMEONLY*/false/*ENDHOMEONLY*/"), "TV Home built without self-close");
+
+  // Device-page switch: only from the Home button. Power-on script goes, TV Home rebuilt with self-close.
+  const jobHo = jobs.createJob("Home only", lgRoot.homeOnlySteps());
+  await lgRoot.setHomeOnly({ ip, enabled: true }, jobHo);
+  jobHo.finish({});
+  assert.ok(jobs.getJob(jobHo.id).steps.every((s) => s.status === "done"), JSON.stringify(jobs.getJob(jobHo.id).steps));
+  assert.ok(!files.boot, "home-only removes the power-on script");
+  assert.ok(homeHtml(files.homeIpk).includes("/*HOMEONLY*/true/*ENDHOMEONLY*/"), "TV Home built with self-close");
+  assert.ok(JSON.parse(files["/home/root/.config/lginputhook/keybinds.json"])["773"], "Home button mapping untouched");
+  assert.strictEqual((await store.getDevice(`lg-${ip}`)).choices.homeOnly, true);
+
+  // Defaults (homeOnly not given) mean Home-button-only even if bootHome is asked for.
+  const jobD = jobs.createJob("Defaults", lgRoot.stepsFor({ nuvio: "skip", takeHome: true, bootHome: true }));
+  await lgRoot.run({ ip, choices: { nuvio: "skip", takeHome: true, bootHome: true } }, jobD);
+  jobD.finish({});
+  assert.ok(!files.boot && homeHtml(files.homeIpk).includes("/*HOMEONLY*/true/*ENDHOMEONLY*/"), "default is Home-button-only");
+  files.boot = "#!/bin/sh"; // put one back for the undo check below
 
   const learnt = await lgRoot.learnButton({ ip, seconds: 2 });
   assert.deepStrictEqual(learnt, { code: 1155, name: "Button 1155", protected: false });

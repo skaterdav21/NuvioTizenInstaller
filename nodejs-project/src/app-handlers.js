@@ -131,6 +131,14 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   });
   handlers.set("lgroot:learn", async (_event, request) => lgRoot.learnButton(request));
   handlers.set("lgroot:undo", async (_event, request) => lgRoot.undo(request));
+  // "Only when I press Home" for TV Home on LG (rooted or Developer Mode).
+  handlers.set("lg:homeOnly", async (_event, request = {}) => {
+    const record = await store.getDevice(`lg-${request.ip}`);
+    const rooted = request.profile === "lg-rooted" || record?.profile === "lg-rooted";
+    const mod = rooted ? lgRoot : lg;
+    const title = request.enabled === false ? "Letting TV Home stay open" : "TV Home: only from the Home button";
+    return startJob(title, mod.homeOnlySteps(), (job) => mod.setHomeOnly(request, job));
+  });
 
   // Backup of saved TVs and settings (the Samsung certificate has its own encrypted backup).
   handlers.set("backup:export", async () => {
