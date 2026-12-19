@@ -6,9 +6,12 @@
 // whose file names a different episode are dropped, English sources rank first and multi-audio files
 // switch to the English track, Dolby Vision-only, DTS and TrueHD files (which Samsung TVs can't play
 // properly) rank last, and a source that fails to start is replaced by the next one automatically.
-// It has no Nuvio account: Continue Watching lives on the TV.
+// Since 2.0 it can sign in to the same Nuvio account as Nuvio Classic (QR code on the TV, or email and
+// password here on the phone): Continue Watching is shared, but what plays next is still decided by Basic.
+// It also listens to the phone remote (remote/tv-remote-worker.js): a page for her iPhone and Siri.
 "use strict";
 
+const crypto = require("node:crypto");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
@@ -16,7 +19,12 @@ const JSZip = require("jszip");
 
 const APP_DIR = path.join(__dirname, "..", "..", "tizen", "nuvio_basic");
 const APP_IDS = ["NuvBasic01.NuvioBasic", "NuvBasic01"];
-const VERSION = "1.2.0";
+const VERSION = "2.0.0";
+const NUVIO_URL = "https://api.nuvio.tv";
+// Public (anon) key of Nuvio's backend, the same one Nuvio's own apps ship. Row-level security does the rest.
+const NUVIO_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI";
+// The phone remote's mailbox (Cloudflare Worker). Settings can point it at your own copy.
+const REMOTE_URL = "https://nuvio-basic-remote.skaterdav21.workers.dev";
 const CINEMETA = "https://v3-cinemeta.strem.io";
 
 const DEFAULT_CATALOGS = [
@@ -26,7 +34,15 @@ const DEFAULT_CATALOGS = [
   { name: "Featured Series", addon: CINEMETA, type: "series", id: "imdbRating" }
 ];
 
-const DEFAULTS = { streamAddons: [], maxRes: 1080, lang: "en", autoNext: true, subs: "eng", catalogs: DEFAULT_CATALOGS, metaAddon: CINEMETA, scrapers: { torrentsdb: true, comet: true } };
+const DEFAULTS = { streamAddons: [], maxRes: 1080, lang: "en", autoNext: true, subs: "eng", catalogs: DEFAULT_CATALOGS, metaAddon: CINEMETA, scrapers: { torrentsdb: true, comet: true },
+  remote: true, remoteUrl: REMOTE_URL, room: "", nuvio: null };
+
+function newRoom() {
+  const abc = "abcdefghjkmnpqrstuvwxyz23456789";
+  let r = "";
+  for (const b of crypto.randomBytes(12)) r += abc[b % abc.length];
+  return r;
+}
 
 // ---- Extra scrapers, made from the debrid key already in a Torrentio-style link.
 const DEBRID = ["realdebrid", "alldebrid", "premiumize", "torbox", "debridlink", "offcloud", "easydebrid"];
@@ -103,30 +119,88 @@ function normalize(input = {}) {
   cfg.streamAddons = cleanAddons(cfg.streamAddons);
   cfg.maxRes = Number(cfg.maxRes) >= 2160 ? 2160 : 1080;
   cfg.scrapers = { ...DEFAULTS.scrapers, ...(cfg.scrapers || {}) };
-  delete cfg.extras;
+  delete cfg.extras; delete cfg.remoteLink; delete cfg.siriLink; delete cfg.nuvioProfile;
   cfg.lang = cfg.lang === "any" ? "any" : "en";
   cfg.autoNext = cfg.autoNext !== false;
   cfg.subs = cfg.subs === "off" ? "off" : "eng";
   if (!/^https?:\/\//i.test(cfg.metaAddon || "")) cfg.metaAddon = CINEMETA;
   cfg.catalogs = (Array.isArray(cfg.catalogs) ? cfg.catalogs : []).filter((c) => c && c.addon && c.type && c.id && c.name);
   if (!cfg.catalogs.length) cfg.catalogs = DEFAULT_CATALOGS;
+  cfg.remote = cfg.remote !== false;
+  cfg.remoteUrl = /^https:\/\//i.test(cfg.remoteUrl || "") ? String(cfg.remoteUrl).replace(/\/+$/, "") : REMOTE_URL;
+  if (!/^[a-z0-9]{8,40}$/.test(cfg.room || "")) cfg.room = newRoom();
+  cfg.nuvio = cfg.nuvio && cfg.nuvio.refresh ? { refresh: String(cfg.nuvio.refresh), email: String(cfg.nuvio.email || ""), profile: Number(cfg.nuvio.profile) || 1, profiles: Array.isArray(cfg.nuvio.profiles) ? cfg.nuvio.profiles : [] } : null;
   return cfg;
 }
 
 async function getConfig() {
   const settings = await store.getSettings();
-  const saved = settings.basic || {};
+  const stored = settings.basic || {};
+  const cfg = normalize(stored);
+  // The phone remote's code has to stay the same, or the link on her phone stops working.
+  if (cfg.room !== stored.room) await store.setSettings({ basic: { ...stored, room: cfg.room } });
   // First time: start from the addon links already entered for the older-Samsung Nuvio Lite.
-  if (!saved.streamAddons?.length && settings.orsay?.streamAddons?.length) {
-    return withExtras(normalize({ ...saved, streamAddons: settings.orsay.streamAddons }));
+  if (!stored.streamAddons?.length && settings.orsay?.streamAddons?.length) {
+    return withExtras(normalize({ ...cfg, streamAddons: settings.orsay.streamAddons }));
   }
-  return withExtras(normalize(saved));
+  return withExtras(cfg);
 }
 
-function withExtras(cfg) { return { ...cfg, extras: extras(cfg) }; }
+// The phone sees the remote link and who's signed in, never the session itself.
+function withExtras(cfg) {
+  const out = { ...cfg, extras: extras(cfg), remoteLink: cfg.remote ? `${cfg.remoteUrl}/?tv=${cfg.room}` : "", siriLink: cfg.remote ? `${cfg.remoteUrl}/say?tv=${cfg.room}&q=` : "" };
+  out.nuvio = cfg.nuvio ? { email: cfg.nuvio.email, profile: cfg.nuvio.profile, profiles: cfg.nuvio.profiles, signedIn: true } : null;
+  return out;
+}
+
+async function saved() { return normalize((await store.getSettings()).basic || {}); }
+
+async function nuvioPost(pathPart, body, token) {
+  const r = await fetch(NUVIO_URL + pathPart, {
+    method: "POST",
+    headers: { "Content-Type": "application/json", apikey: NUVIO_ANON, Authorization: `Bearer ${token || NUVIO_ANON}` },
+    body: JSON.stringify(body || {})
+  });
+  const text = await r.text();
+  let j = null;
+  try { j = text ? JSON.parse(text) : {}; } catch {}
+  if (!r.ok) {
+    const msg = (j && (j.msg || j.error_description || j.message || j.error)) || `HTTP ${r.status}`;
+    throw new Error(/invalid login|invalid_grant|invalid_credentials/i.test(msg) ? "Wrong email or password." : `Nuvio said: ${msg}`);
+  }
+  return j || {};
+}
+
+// Signs in here on the phone, so the TV starts signed in. Only the session goes into the app; the password
+// is used once and not kept.
+async function nuvioLogin({ email, password } = {}) {
+  email = String(email || "").trim();
+  if (!email || !password) throw new Error("Enter the Nuvio account's email and password.");
+  const auth = await nuvioPost("/auth/v1/token?grant_type=password", { email, password });
+  if (!auth.access_token || !auth.refresh_token) throw new Error("Nuvio didn't send a session back.");
+  let profiles = [];
+  try {
+    const rows = await nuvioPost("/rest/v1/rpc/sync_pull_profiles", {}, auth.access_token);
+    profiles = (rows || []).map((p) => ({ i: Number(p.profile_index || p.id), name: p.name || "" })).filter((p) => p.i > 0).sort((a, b) => a.i - b.i);
+  } catch {}
+  const cfg = await saved();
+  cfg.nuvio = { refresh: auth.refresh_token, email: auth.user?.email || email, profile: profiles[0]?.i || 1, profiles };
+  await store.setSettings({ basic: cfg });
+  return withExtras(cfg);
+}
+
+async function nuvioLogout() {
+  const cfg = await saved();
+  cfg.nuvio = null;
+  await store.setSettings({ basic: cfg });
+  return withExtras(cfg);
+}
 
 async function setConfig(patch = {}) {
-  const next = normalize({ ...(await getConfig()), ...patch });
+  const { nuvio: _drop, remoteLink: _l, siriLink: _s, nuvioProfile, ...rest } = patch;
+  const base = await saved();
+  const next = normalize({ ...(await getConfig()), ...rest, nuvio: base.nuvio, room: base.room || rest.room });
+  if (nuvioProfile && next.nuvio) next.nuvio.profile = Number(nuvioProfile) || next.nuvio.profile;
   await store.setSettings({ basic: next });
   return withExtras(next);
 }
@@ -151,6 +225,8 @@ async function tvConfig(cfg) {
     lang: cfg.lang,
     autoNext: cfg.autoNext,
     subs: cfg.subs,
+    nuvio: { url: cfg.nuvioUrl || NUVIO_URL, anon: NUVIO_ANON, loginBase: "https://nuvio.tv/tv-login", ...(cfg.nuvio ? { refresh: cfg.nuvio.refresh, email: cfg.nuvio.email, profile: cfg.nuvio.profile } : {}) },
+    remote: cfg.remote ? { url: cfg.remoteUrl, room: cfg.room } : { url: "", room: "" },
     // Tests point these at a mock; normally the app's built-in defaults are used.
     ...(cfg.subsAddon !== undefined ? { subsAddon: cfg.subsAddon } : {}),
     ...(cfg.updateUrl ? { updateUrl: cfg.updateUrl } : {}),
@@ -160,7 +236,8 @@ async function tvConfig(cfg) {
 
 // Returns the path of an unsigned WGT. Signing and install happen in main.js like any Samsung package.
 async function build(cfgInput, outDir) {
-  const cfg = cfgInput ? normalize(cfgInput) : await getConfig();
+  // The phone's copy can't carry the session (withExtras strips it), so take that from storage.
+  const cfg = cfgInput ? normalize({ ...cfgInput, nuvio: store ? (await saved()).nuvio : cfgInput.nuvio, room: cfgInput.room || (store ? (await saved()).room : "") }) : await getConfig();
   const zip = new JSZip();
   for (const name of await fsp.readdir(APP_DIR)) {
     if (name === "config.js" || name.startsWith(".")) continue;
@@ -176,4 +253,4 @@ async function build(cfgInput, outDir) {
   return { path: out, config: conf, addons: conf.streamAddons.length };
 }
 
-module.exports = { init, getConfig, setConfig, build, normalize, cleanAddons, extras, debridFrom, cometConfig, APP_IDS, VERSION, APP_DIR };
+module.exports = { init, getConfig, setConfig, build, normalize, cleanAddons, extras, debridFrom, cometConfig, nuvioLogin, nuvioLogout, APP_IDS, VERSION, APP_DIR, REMOTE_URL };

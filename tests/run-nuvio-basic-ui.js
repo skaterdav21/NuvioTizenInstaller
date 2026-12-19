@@ -8,7 +8,7 @@ const fs = require("node:fs");
 const http = require("node:http");
 const os = require("node:os");
 const path = require("node:path");
-const { chromium } = require("/opt/npm-tools/node_modules/playwright");
+const { chromium } = (() => { try { return require("playwright"); } catch { return require("/opt/npm-tools/node_modules/playwright"); } })();
 const root = path.join(__dirname, "..", "nodejs-project");
 const JSZip = require(path.join(root, "node_modules/jszip"));
 const MEDIA = process.env.NB_MEDIA || "/home/claude/nbmock";
@@ -45,8 +45,32 @@ function routes(u) {
   if (/^\/stream\//.test(u)) return { streams: [] };
   if (/^\/slow\/stream\//.test(u)) return "SLOW";
   if (/^\/subs\/subtitles\//.test(u)) return { subtitles: [{ id: "1", lang: "spa", url: `${base}/srt/es.srt` }, { id: "2", lang: "eng", url: `${base}/srt/en.srt` }] };
+  if (u === "/meta/series/tt2.json") return { meta: { id: "tt2", type: "series", name: "Other Show", poster: img("p11.jpg"), background: img("bg1.jpg"), description: "Another one.",
+    videos: [1, 2].map((e) => ({ id: `tt2:1:${e}`, season: 1, episode: e, name: ["Pilot", "Second"][e - 1], released: "2022-01-0" + e + "T00:00:00.000Z" })) } };
   if (u === "/gh/latest") return { tag_name: "v99.0.0", assets: [{ name: "TVSetup-99.0.0.apk" }, { name: "nuvio-basic-9.9.9.json" }] };
   return null;
+}
+
+// Nuvio account and phone remote mocks.
+const acct = { polls: 0, pushes: [], watched: [], states: [], mailbox: { n: 0, cmd: null, at: 0 }, waiting: [], approved: false };
+function post(u, body, req, res) {
+  const send = (j, st = 200) => { res.writeHead(st, { "Content-Type": "application/json", "Access-Control-Allow-Origin": "*" }); res.end(JSON.stringify(j)); };
+  if (u === "/auth/v1/signup") return send({ access_token: "anon.e30.x", refresh_token: "anonR" });
+  if (u === "/rest/v1/rpc/start_tv_login_session") return send({ code: "ABC123", web_url: "https://nuvio.tv/tv-login?code=ABC123", poll_interval_seconds: 1, expires_in_seconds: 300 });
+  if (u === "/rest/v1/rpc/poll_tv_login_session") return send({ status: ++acct.polls > 1 && acct.approved ? "approved" : "pending" });
+  const tok = "h." + Buffer.from(JSON.stringify({ sub: "u1", email: "maggie@example.com", exp: Math.floor(Date.now() / 1000) + 3600 })).toString("base64url") + ".s";
+  if (u === "/functions/v1/tv-logins-exchange" || /grant_type=refresh_token/.test(req.url)) return send({ access_token: tok, refresh_token: "R2" });
+  if (u === "/rest/v1/rpc/sync_pull_profiles") return send([{ profile_index: 1, name: "Maggie" }, { profile_index: 2, name: "Kids" }]);
+  if (u === "/rest/v1/rpc/sync_pull_watch_progress") return send([{ content_id: "tt2", content_type: "series", season: 1, episode: 1, position: 2390000, duration: 2400000, updated_at: new Date().toISOString() }]);
+  if (u === "/rest/v1/rpc/sync_push_watch_progress") { acct.pushes.push(body); return send(null); }
+  if (u === "/rest/v1/rpc/sync_push_watched_items") { acct.watched.push(body); return send(null); }
+  if (u === "/rest/v1/rpc/sync_delete_watch_progress") return send(null);
+  if (u === "/api/state") { acct.states.push(body); return send({ ok: true }); }
+  return send({ error: "no mock" }, 404);
+}
+function queueCmd(cmd) {
+  acct.mailbox = { n: acct.mailbox.n + 1, cmd, at: Date.now() };
+  for (const w of acct.waiting.splice(0)) w();
 }
 
 function serve(appDir) {
@@ -55,6 +79,18 @@ function serve(appDir) {
       const u = decodeURIComponent(req.url.split("?")[0]);
       hits.push(u);
       res.setHeader("Access-Control-Allow-Origin", "*");
+      res.setHeader("Access-Control-Allow-Headers", "Content-Type, apikey, Authorization");
+      if (req.method === "OPTIONS") { res.writeHead(204); return res.end(); }
+      if (req.method === "POST") { let b = ""; req.on("data", (c) => b += c); req.on("end", () => { let j = null; try { j = JSON.parse(b); } catch {} post(u, j, req, res); }); return; }
+      if (u === "/api/wait") {
+        const after = +new URL(req.url, "http://x").searchParams.get("after");
+        const answer = () => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify(acct.mailbox.n > after ? { n: acct.mailbox.n, cmd: acct.mailbox.cmd, age: Date.now() - acct.mailbox.at } : { n: acct.mailbox.n })); };
+        if (acct.mailbox.n > after) return answer();
+        const w = () => { clearTimeout(t); answer(); };
+        const t = setTimeout(() => { acct.waiting = acct.waiting.filter((x) => x !== w); answer(); }, 3000);
+        acct.waiting.push(w);
+        return;
+      }
       const j = routes(u);
       if (u.startsWith("/srt/")) { res.writeHead(200, { "Content-Type": "text/plain; charset=utf-8" }); return res.end("1\r\n00:00:00,300 --> 00:02:30,000\r\n<i>Hello from subtitles</i>\r\n"); }
       if (j === "SLOW") { setTimeout(() => { res.writeHead(200, { "Content-Type": "application/json" }); res.end(JSON.stringify({ streams: [] })); }, 15000); return; }
@@ -80,6 +116,8 @@ function serve(appDir) {
   });
 }
 
+async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))).files["config.js"].async("string"); }
+
 (async () => {
   const appDir = fs.mkdtempSync(path.join(os.tmpdir(), "nbapp-"));
   const server = await serve(appDir);
@@ -90,11 +128,14 @@ function serve(appDir) {
   const store = require(path.join(root, "src/core/store")); store.init(dataDir);
   const basic = require(path.join(root, "src/platforms/nuvio-basic")); basic.init({ store, userDataDir: dataDir });
   const cat = (name, type) => ({ name, addon: base, type, id: "top" });
-  const built = await basic.build({ streamAddons: [`${base}/manifest.json`, `${base}/slow/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 1080, subsAddon: `${base}/subs`, updateUrl: `${base}/gh/latest` }, dataDir);
+  const built = await basic.build({ streamAddons: [`${base}/manifest.json`, `${base}/slow/manifest.json`], metaAddon: base, catalogs: [cat("Popular Movies", "movie"), cat("Popular Series", "series")], maxRes: 1080, subsAddon: `${base}/subs`, updateUrl: `${base}/gh/latest`, nuvioUrl: base, remoteUrl: "https://placeholder.invalid", room: "testroom1234" }, dataDir);
+  // The remote's mailbox is this mock too (the builder only takes https links, so swap it in after).
+  const cfgJs = await zip0(built.path);
+  fs.writeFileSync(path.join(appDir, "config.js"), cfgJs.replace("https://placeholder.invalid", base));
   const zip = await JSZip.loadAsync(fs.readFileSync(built.path));
-  for (const f of Object.keys(zip.files)) fs.writeFileSync(path.join(appDir, f), await zip.files[f].async("nodebuffer"));
+  for (const f of Object.keys(zip.files)) if (f !== "config.js") fs.writeFileSync(path.join(appDir, f), await zip.files[f].async("nodebuffer"));
 
-  const browser = await chromium.launch({ executablePath: "/usr/bin/google-chrome", args: ["--autoplay-policy=no-user-gesture-required"] });
+  const browser = await chromium.launch({ ...(fs.existsSync("/usr/bin/google-chrome") ? { executablePath: "/usr/bin/google-chrome" } : {}), args: ["--autoplay-policy=no-user-gesture-required"] });
   const page = await browser.newPage({ viewport: { width: 1920, height: 1080 } });
   const errors = [];
   page.on("pageerror", (e) => errors.push(String(e)));
@@ -211,6 +252,48 @@ function serve(appDir) {
   const upd = await page.evaluate(() => document.getElementById("setList").textContent);
   assert.ok(/Update ready: Nuvio Basic 9\.9\.9/.test(upd), "update shown in Settings: " + upd);
   console.log("ok update notice in Settings");
+
+  // ---- Nuvio account: sign in with the QR code, then Continue Watching comes from the account.
+  const at = await page.evaluate(() => Settings.items.map((x) => x.id).indexOf("signin"));
+  assert.ok(at >= 0 && at <= 1, "Sign in is at the top of Settings");
+  await page.evaluate((i) => { Top.leave(); Settings.f = i; Settings.paint(); }, at);
+  await key("ok", 1500);
+  await page.waitForSelector("#signinBody .si-qr img");
+  const code = await page.evaluate(() => document.querySelector(".si-code").textContent);
+  assert.strictEqual(code, "ABC123");
+  await shot("13-signin-qr");
+  acct.approved = true;
+  await waitFor(() => page.evaluate(() => Account.on() && App.top() === "settings"), 15000);
+  console.log("ok signed in with the QR code");
+  await waitFor(() => page.evaluate(() => { const c = Store.cw(); return c.some((e) => e.id === "tt2" && e.upNext && e.episode === 2); }), 15000);
+  await shot("14-settings-signed-in");
+  const sset = await page.evaluate(() => document.getElementById("setList").textContent);
+  assert.ok(/maggie@example\.com/.test(sset) && /Profile/.test(sset), "account in Settings: " + sset.slice(0, 200));
+  await key("back", 300); await key("back", 900);
+  const cwRow = await page.evaluate(() => Array.prototype.map.call(document.querySelectorAll("#homeRowsr0 .card"), (c) => c.textContent).join(" | "));
+  assert.ok(/Other Show.*Next: S1 E2/.test(cwRow), "finished episode on another device shows the next one: " + cwRow);
+  await shot("15-home-account-cw");
+  console.log("ok account Continue Watching:", cwRow);
+
+  // ---- Phone remote: "play Test Movie" from the phone; progress goes back to the account.
+  queueCmd({ t: "play", id: "tt9", type: "movie", name: "Test Movie", from: "From your phone" });
+  const pm = await waitFor(async () => { const p = await playing(); return p.first && /movie/.test(p.src) ? p : null; }, 20000);
+  assert.ok(pm.active);
+  console.log("ok phone remote started Test Movie");
+  await page.evaluate(() => { document.getElementById("h5video").currentTime = 60; });
+  await page.waitForTimeout(1500);
+  queueCmd({ t: "pause" });
+  await waitFor(() => page.evaluate(() => Play.paused), 8000);
+  console.log("ok phone remote paused it");
+  await shot("16-remote-paused");
+  queueCmd({ t: "stop" });
+  await waitFor(() => page.evaluate(() => !Play.active), 8000);
+  await waitFor(async () => acct.pushes.some((b) => b.p_entries.some((e) => e.content_id === "tt9")), 8000);
+  const pushed = acct.pushes.find((b) => b.p_entries.some((e) => e.content_id === "tt9"));
+  assert.ok(pushed.p_profile_id === 1 && /^[0-9a-f-]{36}$/.test(pushed.p_origin_client_id), "push carries profile and client id");
+  console.log("ok progress pushed to the account:", JSON.stringify(pushed.p_entries.find((e) => e.content_id === "tt9")));
+  await waitFor(async () => acct.states.some((s) => (s.cw || []).some((e) => e.name === "Other Show")), 8000);
+  console.log("ok phone page gets Continue Watching from the TV");
 
   assert.deepStrictEqual(errors, [], "no script errors: " + errors.join("\n"));
   console.log(`\nNuvio Basic UI: all checks passed, screenshots in ${OUT}`);

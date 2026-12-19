@@ -148,6 +148,9 @@ var Core = (function () {
     }
     if (/\b(DV|DoVi|Dolby[ .]?Vision)\b/i.test(t) && !/\bHDR(10\+?)?\b/i.test(t)) sc -= 60;
     if (/\b(cam|camrip|hdcam|telesync|hdts)\b/i.test(t)) { sc -= 300; why.push('cam'); }
+    /* Older TVs on Wi-Fi start big files slowly: a normal-size 1080p beats a 30 GB remux. */
+    if (/\bREMUX\b/i.test(t)) sc -= 25;
+    if (gb > 25) { sc -= 40; why.push('very large file'); } else if (gb > 12 && res <= 1080) sc -= 10;
 
     if (cache === 'cached') sc += 20;
     else if (cache === 'uncached') { sc -= 150; why.push('not downloaded yet'); }
@@ -292,7 +295,111 @@ var Core = (function () {
     return false;
   }
 
+  /* ------------------------------------------------------------ Nuvio account sync
+   * Same contract as Nuvio's own clients: sync_pull_watch_progress / sync_push_watch_progress, one row per
+   * title (movie) or episode, keyed "tt123" or "tt123_s2e5". Positions are milliseconds. */
+  var WATCHED = 0.9;
+
+  function progressKey(contentId, season, episode) {
+    var id = String(contentId || '').split(':')[0];
+    return season != null && episode > 0 ? id + '_s' + season + 'e' + episode : id;
+  }
+
+  function msOf(v) {
+    if (v == null || v === '') return 0;
+    if (typeof v === 'string' && /[-T]/.test(v)) { var d = Date.parse(v); return isNaN(d) ? 0 : d; }
+    var n = +v;
+    if (!isFinite(n) || n <= 0) return 0;
+    return n > 1e12 ? n : n * 1000;
+  }
+
+  /* Rows from sync_pull_watch_progress to [{contentId, type, season, episode, videoId, pos, dur, t, key}]. */
+  function parseProgressRows(rows) {
+    var out = [], i;
+    for (i = 0; i < (rows || []).length; i++) {
+      var r = rows[i] || {}, raw = String(r.content_id || '');
+      if (!raw) continue;
+      var parts = raw.split(':'), id = parts[0];
+      var pos = r.position_ms != null ? +r.position_ms : +r.position, dur = r.duration_ms != null ? +r.duration_ms : +r.duration;
+      if (!isFinite(pos) || !isFinite(dur) || dur < 60000) continue;
+      var s = r.season != null ? +r.season : null, e = r.episode != null ? +r.episode : null;
+      if (!(e > 0) && parts.length === 3) { s = +parts[1]; e = +parts[2]; }
+      if (!(e > 0)) { s = null; e = null; }
+      var t = msOf(r.updated_at) || msOf(r.last_watched) || msOf(r.last_watched_at);
+      out.push({ contentId: id, type: e ? 'series' : (r.content_type === 'series' ? 'series' : 'movie'), season: s, episode: e,
+        videoId: e ? id + ':' + s + ':' + e : id, pos: Math.max(0, pos), dur: dur, t: t, key: progressKey(id, s, e) });
+    }
+    return out;
+  }
+
+  function finished(p) { return !!(p && p.dur && p.pos >= p.dur * WATCHED); }
+
+  /* Newest row per title, newest first: what Continue Watching shows. hidden = {contentId: removedAt}. */
+  function cwFromProgress(list, hidden) {
+    var best = {}, order = [], i;
+    for (i = 0; i < list.length; i++) {
+      var p = list[i];
+      if (hidden && hidden[p.contentId] && hidden[p.contentId] >= p.t) continue;
+      if (!best[p.contentId]) { best[p.contentId] = p; order.push(p.contentId); }
+      else if (p.t > best[p.contentId].t) best[p.contentId] = p;
+    }
+    var out = [];
+    for (i = 0; i < order.length; i++) {
+      var b = best[order[i]];
+      if (b.type === 'movie' && finished(b)) continue;
+      if (!b.pos && !finished(b)) continue;
+      out.push(b);
+    }
+    out.sort(function (a, b) { return b.t - a.t; });
+    return out;
+  }
+
+  /* One entry for sync_push_watch_progress. */
+  function pushRow(contentId, type, season, episode, pos, dur, t) {
+    var ep = season != null && episode > 0;
+    return { content_id: contentId, content_type: ep ? 'series' : (type || 'movie'), video_id: ep ? contentId + ':' + season + ':' + episode : contentId,
+      season: ep ? season : null, episode: ep ? episode : null, position: Math.round(pos), duration: Math.round(dur),
+      last_watched: t, progress_key: progressKey(contentId, season, episode) };
+  }
+
+  /* What a phone or Siri asks for ("continue", "pause", "the office") as a command. */
+  function sayCommand(q) {
+    var s = String(q || '').toLowerCase().replace(/[^a-z0-9' ]+/g, ' ').replace(/\s+/g, ' ').replace(/^\s|\s$/g, '');
+    s = s.replace(/^(please|hey|ok|okay) /, '').replace(/ (on|to) (the )?tv$/, '').replace(/ please$/, '');
+    if (/^(play|unpause|resume playback|keep going)$/.test(s)) return { t: 'resume' };
+    s = s.replace(/^(play|watch|put on|start|turn on) /, 'play ');
+    if (/^(play )?(continue|resume|keep watching|my show|continue watching|where i left off|what i was watching)$/.test(s)) return { t: 'continue' };
+    if (/^(pause|hold on|wait)( it)?$/.test(s)) return { t: 'pause' };
+    if (/^(stop|quit|close|exit)( it| watching| the tv)?$/.test(s)) return { t: 'stop' };
+    if (/^(next|next episode|skip episode|play the next episode|play next episode)$/.test(s)) return { t: 'next' };
+    var m = /^(?:skip |go )?(back|rewind|forward|ahead|skip ahead|fast forward)(?: by)? ?(\d+)? ?(seconds?|secs?|minutes?|mins?)?$/.exec(s);
+    if (m) { var n = +(m[2] || (/min/.test(m[3] || '') ? 1 : 30)); if (/min/.test(m[3] || '')) n *= 60; return { t: 'seek', by: (/back|rewind/.test(m[1]) ? -1 : 1) * n * 1000 }; }
+    var title = s.replace(/^play /, '');
+    var ep = /^(.*?)(?: season (\d+))?(?: episode (\d+))?$/.exec(title);
+    var se = /^(.*?) s(\d{1,2}) ?e(\d{1,3})$/.exec(title);
+    if (se) return { t: 'search', q: se[1], season: +se[2], episode: +se[3] };
+    if (ep && ep[3]) return { t: 'search', q: ep[1], season: ep[2] ? +ep[2] : 1, episode: +ep[3] };
+    if (!title) return { t: 'continue' };
+    return { t: 'search', q: title.replace(/ (the )?(show|series|movie|film)$/, '') };
+  }
+
+  /* Pick the search result that matches a spoken title best. Titles already in progress win ties. */
+  function bestMatch(results, q, inProgress) {
+    var want = String(q || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^\s|\s$/g, ''), best = null, bs = -1e9, i;
+    for (i = 0; i < (results || []).length; i++) {
+      var r = results[i], name = String(r.name || '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').replace(/^\s|\s$/g, ''), sc = 0;
+      if (name === want) sc += 100; else if (name.replace(/^the /, '') === want.replace(/^the /, '')) sc += 90;
+      else if (name.indexOf(want) === 0) sc += 50; else if (name.indexOf(want) >= 0) sc += 25;
+      if (inProgress && inProgress[r.id]) sc += 60;
+      sc -= i * 3;
+      if (sc > bs) { bs = sc; best = r; }
+    }
+    return best;
+  }
+
   return {
+    progressKey: progressKey, parseProgressRows: parseProgressRows, cwFromProgress: cwFromProgress, pushRow: pushRow, finished: finished,
+    sayCommand: sayCommand, bestMatch: bestMatch, msOf: msOf,
     parseSubs: parseSubs, cueAt: cueAt, isEnglish: isEnglish, newer: newer,
     text: text, language: language, resolution: resolution, sizeGb: sizeGb, sizeOf: sizeOf, episodeTags: episodeTags,
     matchesEpisode: matchesEpisode, cacheState: cacheState, releaseGroup: releaseGroup, rate: rate, rank: rank,

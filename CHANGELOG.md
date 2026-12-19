@@ -1,3 +1,15 @@
+## 1.19.0
+
+- **Nuvio Basic 2.0 for Samsung.**
+  - **Shares Continue Watching with your Nuvio account.** Sign in on the TV with a QR code (Settings → Nuvio account), or here on the phone under Nuvio Basic. What you watch in Nuvio Classic shows up in Basic and the other way round, with a profile picker if the account has several.
+  - **Always the next episode of the show you're watching.** Basic takes only the "where she is" from the account. The next episode always comes from that show's own episode list, so it can't jump to something else from Continue Watching. An episode finished on another device shows up as **Next: S1 E4**.
+  - **Phone remote.** A page for her iPhone (save it to the Home Screen): play a show or a specific episode, **Continue where I left off**, pause, skip 30 seconds, next episode, stop, and her Continue Watching. The link is in TV Setup under Nuvio Basic, and as a QR code on the TV under Settings → Phone remote. Works while Nuvio Basic is open on the TV.
+  - **Siri.** The same remote takes spoken requests ("continue", "pause", "The Office", "Severance season 2 episode 3") through a Shortcut. Setup steps are on the phone page.
+  - **2017 Samsung TVs (Tizen 3) supported**, and older TVs get a lighter mode with no animations (Settings → Animations).
+  - **Picks normal-size files.** Still a 1080p English source first, and now 25 GB+ files and remuxes go down the list, so it starts faster on Wi-Fi.
+  - **Nuvio look:** the Nuvio logo and its blue-to-purple accent, and a softer fade between backdrops.
+- The phone remote runs on a small Cloudflare Worker (`remote/` in the repo). Backups leave out the Nuvio session.
+
 ## 1.18.0
 
 - **Horizon Home works with Nuvio ReSeq.** Horizon used to know only the official Nuvio. Now it uses the Nuvio you pick in setup: **Continue watching** comes from ReSeq and resumes in ReSeq, titles on the streaming pages open there, and it goes first among your apps. Switch any time on the TV: Horizon settings → **Nuvio app**.

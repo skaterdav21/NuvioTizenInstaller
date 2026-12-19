@@ -8,13 +8,15 @@
 <script src="$WEBAPIS/webapis/webapis.js"></script>
 <script src="config.js"></script>
 <script src="core.js"></script>
+<script src="qrcode.js"></script>
+<script src="account.js"></script>
 </head>
 <body>
 <object id="avplayer" type="application/avplayer"></object>
 <video id="h5video"></video>
 <div id="ui">
   <div id="topbar">
-    <div id="brand"><b>NUVIO</b><span>basic</span></div>
+    <div id="brand"><img src="wordmark.png" alt="Nuvio"><span>basic</span></div>
     <div id="nav"><span class="nav" data-go="home">Home</span><span class="nav" data-go="search">Search</span><span class="nav" data-go="settings">Settings</span></div>
     <div id="clock"></div>
   </div>
@@ -50,6 +52,11 @@
     <div id="srcHead"></div>
     <div id="srcList"></div>
     <div class="hint" id="srcHint">OK plays it. Back returns.</div>
+  </div>
+
+  <div id="signin" class="screen hidden">
+    <div id="signinBody"></div>
+    <div class="hint">Back returns. Signing in shares Continue Watching with Nuvio on your other devices.</div>
   </div>
 
   <div id="settings" class="screen hidden">

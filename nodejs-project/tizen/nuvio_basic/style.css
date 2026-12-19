@@ -1,4 +1,5 @@
-/* 1920x1080. Kept cheap for 2018-2020 Samsung GPUs: no blur filters, transitions on transform/opacity only. */
+/* 1920x1080. Kept cheap for 2017-2020 Samsung GPUs: no blur filters, transitions on transform/opacity only,
+   and none at all in lite mode (html.lite), which older TVs get by default. Nuvio's blue-to-purple accent. */
 html, body { margin: 0; width: 1920px; height: 1080px; overflow: hidden; background: #000; color: #fff;
   font-family: "SamsungOne", "Samsung Sans", "Roboto", "Helvetica Neue", Arial, sans-serif; }
 body.playing { background: transparent; }
@@ -13,7 +14,8 @@ body.playing.h5 #h5video { display: block; }
 /* top bar */
 #topbar { position: absolute; z-index: 20; left: 0; top: 0; width: 1920px; height: 110px; display: flex; align-items: center;
   padding: 0 96px; box-sizing: border-box; background: linear-gradient(rgba(0,0,0,0.8), rgba(0,0,0,0.0)); }
-#brand b { font-size: 40px; letter-spacing: 6px; color: #e50914; font-weight: 800; }
+#brand { display: flex; align-items: center; }
+#brand img { height: 46px; width: 145px; display: block; }
 #brand span { font-size: 22px; color: #bbb; margin-left: 10px; letter-spacing: 2px; text-transform: uppercase; }
 #nav { margin-left: 72px; flex: 1; }
 .nav { display: inline-block; font-size: 28px; color: #bbb; padding: 10px 22px; margin-right: 8px; border-radius: 40px; }
@@ -56,7 +58,7 @@ body.playing.h5 #h5video { display: block; }
 .card .ct { position: absolute; left: 12px; right: 12px; top: 110px; font-size: 22px; text-align: center; white-space: normal; color: #ccc; }
 .card.focus { transform: scale(1.1); border-color: #fff; z-index: 2; }
 .card .pb { z-index: 2; position: absolute; left: 10px; right: 10px; bottom: 10px; height: 6px; background: rgba(255,255,255,0.267); border-radius: 3px; }
-.card .pb i { display: block; height: 100%; background: #e50914; border-radius: 3px; }
+.card .pb i { display: block; height: 100%; background: #8b5cf6; border-radius: 3px; }
 .card .badge { z-index: 2; position: absolute; left: 0; top: 0; background: rgba(0,0,0,0.733); font-size: 20px; padding: 4px 10px; border-bottom-right-radius: 8px; }
 .empty { position: absolute; left: 96px; top: 40px; font-size: 28px; color: #bbb; width: 1500px; line-height: 42px; }
 
@@ -67,7 +69,7 @@ body.playing.h5 #h5video { display: block; }
 #dBtns { margin-top: 36px; height: 80px; }
 .btn { display: inline-block; font-size: 28px; padding: 16px 34px; border-radius: 10px; background: rgba(255,255,255,0.149); color: #fff; margin-right: 18px; font-weight: 600; }
 .btn.primary { background: rgba(255,255,255,0.851); color: #000; }
-.btn.focus { background: #fff; color: #000; transform: scale(1.06); box-shadow: 0 0 0 4px #e50914; }
+.btn.focus { background: #fff; color: #000; transform: scale(1.06); box-shadow: 0 0 0 4px #8b5cf6; }
 .btn small { font-size: 22px; font-weight: 400; margin-left: 10px; color: inherit; opacity: .75; }
 #dSeasons { margin-top: 44px; height: 60px; white-space: nowrap; overflow: hidden; }
 .sea { display: inline-block; font-size: 26px; padding: 10px 26px; border-radius: 30px; color: #bbb; margin-right: 10px; }
@@ -78,7 +80,7 @@ body.playing.h5 #h5video { display: block; }
 .ep.focus { background: rgba(255,255,255,0.122); box-shadow: 0 0 0 4px #fff; }
 .ep .th { position: absolute; left: 0; top: 0; width: 296px; height: 166px; background: #222 center/cover; border-radius: 10px; }
 .ep .th .pb { position: absolute; left: 10px; right: 10px; bottom: 10px; height: 6px; background: rgba(255,255,255,0.267); }
-.ep .th .pb i { display: block; height: 100%; background: #e50914; }
+.ep .th .pb i { display: block; height: 100%; background: #8b5cf6; }
 .ep .tx { position: absolute; left: 326px; top: 14px; right: 24px; }
 .ep .tn { font-size: 28px; font-weight: 700; }
 .ep .tn span { color: #999; font-weight: 400; margin-left: 14px; font-size: 22px; }
@@ -87,7 +89,7 @@ body.playing.h5 #h5video { display: block; }
 
 /* search */
 #sBox { position: absolute; left: 96px; top: 140px; width: 1000px; height: 76px; border-bottom: 3px solid #fff; font-size: 44px; line-height: 76px; }
-.caret { display: inline-block; width: 3px; height: 44px; background: #e50914; vertical-align: -6px; margin-left: 4px; }
+.caret { display: inline-block; width: 3px; height: 44px; background: #8b5cf6; vertical-align: -6px; margin-left: 4px; }
 #sKeys { position: absolute; left: 96px; top: 250px; width: 1200px; }
 .k { display: inline-block; width: 72px; height: 64px; line-height: 64px; text-align: center; font-size: 28px; border-radius: 8px; margin: 0 8px 10px 0; background: rgba(255,255,255,0.078); }
 .k.w { width: 232px; }
@@ -131,7 +133,7 @@ body:not(.playing) #subs { display: none; }
 #osdTitle { font-size: 44px; font-weight: 800; margin-top: 110px; }
 #osdSub { font-size: 26px; color: #ccc; margin-top: 6px; height: 34px; }
 #osdBar { position: relative; height: 8px; background: rgba(255,255,255,0.251); margin-top: 26px; border-radius: 4px; }
-#osdFill { position: absolute; left: 0; top: 0; height: 8px; background: #e50914; border-radius: 4px; }
+#osdFill { position: absolute; left: 0; top: 0; height: 8px; background: #8b5cf6; border-radius: 4px; }
 #osdSeek { position: absolute; top: -10px; width: 6px; height: 28px; background: #fff; margin-left: -3px; display: none; }
 #osdTimes { font-size: 24px; color: #ddd; margin-top: 14px; }
 #osdLeft { float: right; }
@@ -145,7 +147,7 @@ body:not(.playing) #subs { display: none; }
 #upnext .cd { float: right; font-size: 44px; font-weight: 800; color: #fff; }
 
 #loading { position: absolute; z-index: 60; left: 0; top: 0; width: 1920px; height: 1080px; background: rgba(0,0,0,0.733); text-align: center; }
-#loading .spin { width: 84px; height: 84px; border: 8px solid rgba(255,255,255,0.2); border-top-color: #e50914; border-radius: 50%; margin: 420px auto 30px;
+#loading .spin { width: 84px; height: 84px; border: 8px solid rgba(255,255,255,0.2); border-top-color: #8b5cf6; border-radius: 50%; margin: 420px auto 30px;
   animation: spin .9s linear infinite; }
 #loadingText { font-size: 30px; color: #eee; white-space: pre-line; line-height: 44px; }
 @keyframes spin { to { transform: rotate(360deg); } }
@@ -157,3 +159,37 @@ body:not(.playing) #subs { display: none; }
 #picked .l1 { font-size: 30px; font-weight: 700; margin-top: 10px; }
 #picked .l2 { font-size: 22px; color: #bbb; margin-top: 8px; }
 .setfoot { font-size: 22px; color: #999; line-height: 36px; margin-top: 30px; }
+
+/* Nuvio look */
+.nav.focus { background: linear-gradient(90deg, #3b82f6, #a855f7); color: #fff; }
+.card.focus { border-color: #fff; box-shadow: 0 0 0 3px #8b5cf6, 0 14px 28px rgba(0,0,0,0.6); }
+.btn.focus { box-shadow: 0 0 0 4px #8b5cf6; }
+.card .badge.nx { background: linear-gradient(90deg, #2563eb, #9333ea); }
+.card .pb i, .ep .th .pb i, #osdFill { background: linear-gradient(90deg, #3b82f6, #a855f7); }
+#heroImg { transition: opacity .35s ease-out; }
+#heroImg.fade { opacity: 0.25; transition: none; }
+
+/* lite mode: no animation work at all */
+html.lite *, html.lite *:before, html.lite *:after { transition: none !important; }
+html.lite .card.focus { transform: none; box-shadow: 0 0 0 4px #8b5cf6; }
+html.lite .btn.focus { transform: none; }
+html.lite .row.dim { opacity: 1; }
+
+/* settings list scrolls, info panel on the right */
+#setList { transition: transform .15s ease-out; width: 1150px; }
+#setInfo { left: 1290px; top: 230px; width: 560px; }
+.rq { font-size: 24px; line-height: 36px; color: #ddd; }
+.rq img { display: block; background: #fff; border-radius: 12px; margin-bottom: 20px; }
+.rq b { font-size: 30px; color: #fff; }
+.rq .lnk { color: #a78bfa; font-size: 20px; word-break: break-all; }
+
+/* sign in */
+#signinBody { position: absolute; left: 160px; top: 170px; width: 1600px; height: 760px; }
+.si-qr { position: absolute; left: 0; top: 0; background: #fff; border-radius: 18px; padding: 6px; }
+.si-qr img { display: block; }
+.si-txt { position: absolute; left: 600px; top: 10px; width: 980px; font-size: 30px; line-height: 46px; color: #ddd; }
+.si-txt h2 { font-size: 56px; margin: 0 0 24px; color: #fff; }
+.si-or { color: #aaa; margin-top: 40px; }
+.si-code { font-size: 44px; font-weight: 800; letter-spacing: 3px; color: #fff; margin: 10px 0 30px; word-break: break-all; }
+.si-wait { color: #a78bfa; }
+.si-msg { font-size: 34px; line-height: 52px; color: #ddd; margin-top: 120px; }

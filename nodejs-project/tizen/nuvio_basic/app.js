@@ -1,9 +1,10 @@
 /*
- * Nuvio Basic for Samsung Tizen (2018 and newer). Built by TV Setup, which writes config.js (CFG).
+ * Nuvio Basic for Samsung Tizen (2017 and newer). Built by TV Setup, which writes config.js (CFG).
  * Plain and predictable on purpose: Cinemeta for menus, your Stremio-style stream addons for
- * sources, Samsung's own AVPlay player. ES5 only (Tizen 4 = Chromium 56).
+ * sources, Samsung's own AVPlay player, and (optionally) the Nuvio account for Continue Watching.
+ * ES5 only (Tizen 3 = Chromium 47).
  */
-/* global CFG, Core, tizen, webapis */
+/* global CFG, Core, tizen, webapis, Account, Remote, SignIn, Meta */
 var CFG = window.CFG || {};
 CFG.streamAddons = CFG.streamAddons || [];
 CFG.metaAddon = CFG.metaAddon || 'https://v3-cinemeta.strem.io';
@@ -52,15 +53,20 @@ var Store = {
     Store.set('cw', out);
   },
   cwFor: function (id) { var l = Store.cw(); for (var i = 0; i < l.length; i++) if (l[i].id === id) return l[i]; return null; },
-  /* Per-episode progress, so the episode list can show what's been watched. */
-  progress: function (videoId) { return Store.get('p', {})[videoId] || null; },
-  setProgress: function (videoId, pos, dur) {
-    var all = Store.get('p', {}), keys = [], k;
-    all[videoId] = { pos: pos, dur: dur, t: now() };
+  /* Per-episode progress, so the episode list can show what's been watched. Parsed once and kept in
+     memory: the episode list asks for it once per row, and JSON.parse is slow on older TVs. */
+  memo: null,
+  allProgress: function () { if (!Store.memo) Store.memo = Store.get('p', {}); return Store.memo; },
+  progress: function (videoId) { return Store.allProgress()[videoId] || null; },
+  setProgress: function (videoId, pos, dur, t, later) {
+    var all = Store.allProgress(), keys = [], k;
+    all[videoId] = { pos: pos, dur: dur, t: t || now() };
+    if (later) return;
     for (k in all) if (all.hasOwnProperty(k)) keys.push(k);
-    if (keys.length > 400) { keys.sort(function (a, b) { return all[a].t - all[b].t; }); for (var i = 0; i < keys.length - 400; i++) delete all[keys[i]]; }
+    if (keys.length > 600) { keys.sort(function (a, b) { return all[a].t - all[b].t; }); for (var i = 0; i < keys.length - 600; i++) delete all[keys[i]]; }
     Store.set('p', all);
   },
+  flushProgress: function () { Store.set('p', Store.allProgress()); },
   lastStream: function (metaId) { return Store.get('ls', {})[metaId] || null; },
   setLastStream: function (metaId, s) {
     var all = Store.get('ls', {});
@@ -94,6 +100,24 @@ var Net = {
     };
     try { x.open('GET', url, true); x.send(null); } catch (e) { done = true; clearTimeout(t); fail('blocked'); }
   },
+  /* JSON POST (Nuvio account, phone remote). fail(err, status). */
+  post: function (url, body, headers, ms, ok, fail) {
+    var x = new XMLHttpRequest(), done = false, k;
+    var t = setTimeout(function () { if (done) return; done = true; try { x.abort(); } catch (e) {} fail('timed out', -1); }, ms || 15000);
+    x.onreadystatechange = function () {
+      if (x.readyState !== 4 || done) return;
+      done = true; clearTimeout(t);
+      var j = null; try { j = x.responseText ? JSON.parse(x.responseText) : {}; } catch (e) { j = null; }
+      if (x.status >= 200 && x.status < 300) ok(j || {});
+      else fail((j && (j.msg || j.message || j.error_description || j.error)) || (x.status ? 'HTTP ' + x.status : 'no connection'), x.status);
+    };
+    try {
+      x.open('POST', url, true);
+      x.setRequestHeader('Content-Type', 'application/json');
+      for (k in headers) if (headers.hasOwnProperty(k)) x.setRequestHeader(k, headers[k]);
+      x.send(JSON.stringify(body || {}));
+    } catch (e) { done = true; clearTimeout(t); fail('blocked', 0); }
+  },
   /* Direct first. If the TV can't reach a host at all (old certificate store, blocked DNS), go through
      the optional relay TV Setup configured (the Orsay Relay Worker speaks the same /proxy route). */
   json: function (url, ok, fail, ms) {
@@ -108,7 +132,7 @@ var Net = {
 
 /* ---------------------------------------------------------------- ui helpers */
 var UI = {
-  screens: ['home', 'detail', 'search', 'sources', 'settings'],
+  screens: ['home', 'detail', 'search', 'sources', 'settings', 'signin'],
   t: null,
   show: function (id) {
     for (var i = 0; i < UI.screens.length; i++) $(UI.screens[i]).className = 'screen' + (UI.screens[i] === id ? '' : ' hidden');
@@ -169,7 +193,7 @@ Rows.prototype.render = function () {
       var it = row.items[k], extra = '';
       if (it._cw) {
         var cw = it._cw;
-        if (cw.season != null) extra += '<div class="badge">' + esc(epLabel(cw.season, cw.episode)) + '</div>';
+        if (cw.season != null) extra += '<div class="badge' + (cw.upNext ? ' nx' : '') + '">' + (cw.upNext ? 'Next: ' : '') + esc(epLabel(cw.season, cw.episode)) + '</div>';
         if (cw.dur && cw.pos) extra += '<div class="pb"><i style="width:' + Math.min(100, Math.round(cw.pos / cw.dur * 100)) + '%"></i></div>';
       }
       h += '<div class="card" id="' + this.pfx + 'c' + r + '_' + k + '" style="left:' + (k * this.CW) + 'px"><div class="ct">' + esc(it.name) + '</div>' + extra + '</div>';
@@ -208,7 +232,8 @@ Rows.prototype.paint = function (focused) {
   this.last = null;
   if (focused !== false) {
     this.last = this.pfx + 'c' + this.r + '_' + this.c[this.r];
-    $(this.last).className = 'card focus';
+    var fc = $(this.last); if (!fc) { this.last = null; return; }
+    fc.className = 'card focus';
     if (this.onFocus) this.onFocus(this.cur());
   }
 };
@@ -270,7 +295,7 @@ var Home = {
     var list = Store.cw(), items = [];
     for (var i = 0; i < list.length; i++) {
       var e = list[i];
-      items.push({ id: e.id, type: e.type, name: e.name, poster: e.poster, background: e.background, logo: e.logo, description: e.season != null ? (epLabel(e.season, e.episode) + (e.epName ? '  ' + e.epName : '')) : e.description, _cw: e });
+      items.push({ id: e.id, type: e.type, name: e.name || ' ', poster: e.poster, background: e.background, logo: e.logo, description: e.season != null ? (epLabel(e.season, e.episode) + (e.epName ? '  ' + e.epName : '')) : e.description, _cw: e });
     }
     return { title: 'Continue Watching', items: items };
   },
@@ -282,18 +307,25 @@ var Home = {
     }
     if (App.top() === 'home' && Top.f < 0) Home.rows.paint(); else Home.rows.paint(false);
   },
-  refreshCw: function () { Home.draw(null, true); },
+  refreshCw: function () {
+    clearTimeout(Home.cwT);
+    /* Several updates in a row (sync, title info) redraw once. */
+    Home.cwT = setTimeout(function () { Home.draw(null, true); if (window.Remote) Remote.publish(); }, 60);
+  },
   hero: function (m) {
     clearTimeout(Home.heroTimer);
     Home.heroTimer = setTimeout(function () {
       if (!m) return;
+      var img = $('heroImg');
+      if (!App.lite) { img.className = 'bg fade'; setTimeout(function () { img.className = 'bg'; }, 30); }
       $('heroImg').style.backgroundImage = m.background ? 'url("' + m.background + '")' : (m.poster ? 'url("' + m.poster + '")' : 'none');
       $('heroLogo').innerHTML = UI.logo(m);
       $('heroMeta').innerHTML = UI.metaLine(m);
       $('heroDesc').innerHTML = esc(m.description || '');
-    }, 120);
+    }, App.lite ? 260 : 160);
   },
   key: function (k) {
+    if (k === KEY.PLAY || k === KEY.PLAYPAUSE) { var c = Home.rows.cur(); if (c && c._cw) { Detail.open(c, { auto: 'play' }); return; } }
     if (!Home.rows.rows.length) { if (k === KEY.ENTER) Home.load(); if (k === KEY.UP) { Top.enter('home'); } return; }
     var r = Home.rows.key(k);
     if (r === 'up') { Home.rows.blur(); Top.enter('home'); }
@@ -304,8 +336,9 @@ var Home = {
 /* ---------------------------------------------------------------- detail */
 var Detail = {
   meta: null, eps: [], seasons: [], sIdx: 0, zone: 'btn', b: 0, e: 0, btns: [], seq: 0,
-  open: function (item) {
-    var seq = ++Detail.seq;
+  /* opt.auto: 'play' presses Play once the episodes are in; {season, episode} plays that one. */
+  open: function (item, opt) {
+    var seq = ++Detail.seq, auto = opt && opt.auto;
     App.push('detail');
     Detail.meta = item; Detail.eps = []; Detail.seasons = []; Detail.zone = 'btn'; Detail.b = 0; Detail.e = 0;
     Detail.paintHead(item); Detail.buildButtons(); Detail.paint();
@@ -322,10 +355,20 @@ var Detail = {
       var up = Detail.upNext();
       Detail.sIdx = Math.max(0, out.indexOf(up ? up.season : out[0]));
       Detail.paintHead(m); Detail.buildButtons(); Detail.paint();
+      if (auto) Detail.autoPlay(auto);
     }, function (err) {
       if (seq !== Detail.seq) return;
       if (item.type === 'series') UI.toast('Couldn\'t load episodes (' + err + ')');
+      else if (auto) Detail.autoPlay(auto);
     });
+  },
+  autoPlay: function (auto) {
+    if (typeof auto === 'object') {
+      for (var i = 0; i < Detail.eps.length; i++) if (Detail.eps[i].season === auto.season && Detail.eps[i].episode === auto.episode) { Play.start(Detail.meta, Detail.eps[i], { auto: true }); return; }
+      UI.toast('Couldn\'t find ' + epLabel(auto.season, auto.episode) + ' of ' + Detail.meta.name);
+      return;
+    }
+    if (Detail.btns[0] && Detail.btns[0].id === 'play') Detail.press(Detail.btns[0]);
   },
   paintHead: function (m) {
     $('dBg').style.backgroundImage = m.background ? 'url("' + m.background + '")' : 'none';
@@ -337,7 +380,13 @@ var Detail = {
   upNext: function () {
     var m = Detail.meta, cw = Store.cwFor(m.id), i;
     if (m.type !== 'series') return null;
-    if (cw && cw.videoId) for (i = 0; i < Detail.eps.length; i++) if (Detail.eps[i].id === cw.videoId) return Detail.eps[i];
+    if (cw && cw.videoId) for (i = 0; i < Detail.eps.length; i++) if (Detail.eps[i].id === cw.videoId) {
+      /* Finished (here or on another device): the next episode of this show, from its own list. */
+      var p = Store.progress(cw.videoId);
+      if ((cw.finished || Core.finished(p)) && !cw.upNext) { var n = Core.nextEpisode(m, Detail.eps[i].season, Detail.eps[i].episode); if (n) return n; }
+      return Detail.eps[i];
+    }
+    for (i = 0; i < Detail.eps.length; i++) if (Detail.eps[i].season > 0 && !Core.finished(Store.progress(Detail.eps[i].id))) return Detail.eps[i];
     for (i = 0; i < Detail.eps.length; i++) if (Detail.eps[i].season > 0) return Detail.eps[i];
     return Detail.eps[0] || null;
   },
@@ -421,7 +470,7 @@ var Detail = {
     if (b.id === 'play') Play.start(Detail.meta, b.ep || null, { auto: true });
     else if (b.id === 'restart') { Store.setProgress(Detail.meta.id, 0, 0); Play.start(Detail.meta, null, { auto: true }); }
     else if (b.id === 'pick') Sources.open(Detail.meta, b.ep || null);
-    else if (b.id === 'forget') { Store.dropCw(Detail.meta.id); Detail.buildButtons(); Detail.paint(); Home.refreshCw(); UI.toast('Removed from Continue Watching'); }
+    else if (b.id === 'forget') { Store.dropCw(Detail.meta.id); Account.forget(Detail.meta.id); Detail.buildButtons(); Detail.paint(); Home.refreshCw(); UI.toast('Removed from Continue Watching'); }
   },
   back: function () { if (Detail.zone !== 'btn') { Detail.zone = 'btn'; Detail.paint(); return true; } return false; },
   refresh: function () { if (Detail.meta) { Detail.buildButtons(); Detail.paint(); } }
@@ -686,7 +735,7 @@ var Play = {
     document.body.className = 'playing' + (AV.has() ? '' : ' h5');
     $('osdTitle').innerHTML = esc(meta.name);
     $('osdSub').innerHTML = video ? esc(epLabel(video.season, video.episode) + '  ' + (video.name || '')) : '';
-    Play.hideUpNext(); Play.prefetched = false; Play.upHidden = false; Play.subTouched = false;
+    Play.hideUpNext(); Play.prefetched = false; Play.upHidden = false; Play.subTouched = false; Play.sentDone = false;
     Play.openCurrent();
   },
   openCurrent: function () {
@@ -762,7 +811,7 @@ var Play = {
     if (!Play.active) return;
     if (!Play.firstTime && ms > 0) {
       Play.firstTime = true; clearTimeout(Play.watchdog); UI.loading(false); Play.osd();
-      Play.showPicked();
+      Play.showPicked(); Remote.publish();
       var x = Play.chain[Play.ci];
       if (Play.meta) Store.setLastStream(Play.meta.id, x.s);
     }
@@ -839,6 +888,9 @@ var Play = {
     var m = Play.meta, v = Play.video, vid = v ? v.id : m.id, dur = Play.dur || 0, pos = Play.pos || 0;
     var done = finished || (dur && pos > dur * 0.92);
     Store.setProgress(vid, done ? dur : pos, dur);
+    Account.queue(m, v, pos, dur, done && !Play.sentDone);
+    if (done) Play.sentDone = true;
+    var hidden = Store.get('hidden', {}); if (hidden[m.id]) { delete hidden[m.id]; Store.set('hidden', hidden); }
     var base = { id: m.id, type: m.type, name: m.name, poster: m.poster, background: m.background, logo: m.logo, description: m.description, t: now() };
     if (!v) {
       if (done) Store.dropCw(m.id);
@@ -898,7 +950,9 @@ var Play = {
     document.body.className = ''; $('osd').className = 'hidden'; $('subs').style.bottom = ''; $('paused').className = 'hidden'; $('subs').innerHTML = '';
     Subs.clear(); Play.subSeq = (Play.subSeq || 0) + 1; Play.pickedOn = false; $('picked').className = 'hidden';
     UI.loading(false);
+    Account.flush();
     Home.refreshCw(); Detail.refresh();
+    Remote.publish();
   },
   osd: function (stay) {
     $('osd').className = ''; $('subs').style.bottom = '380px'; clearTimeout(Play.osdT);
@@ -945,7 +999,8 @@ var Play = {
   },
   togglePause: function () {
     if (Play.paused) { Play.B.play(); Play.paused = false; $('paused').className = 'hidden'; Play.osd(); }
-    else { Play.B.pause(); Play.paused = true; $('paused').className = ''; Play.osd(true); Play.save(); }
+    else { Play.B.pause(); Play.paused = true; $('paused').className = ''; Play.osd(true); Play.save(); Account.flush(); }
+    Remote.publish();
   },
   /* Presses add up, and one seek runs after a short pause: fewer seeks, less stutter. */
   nudge: function (dir) {
@@ -1066,17 +1121,32 @@ var Settings = {
   f: 0, items: [],
   build: function () {
     var p = Store.prefs();
-    Settings.items = [
+    Settings.items = [];
+    if (Account.on()) {
+      Settings.items.push({ id: 'acct', label: 'Nuvio account', value: (Account.s.email || 'Signed in') + '  ·  Sign out' });
+      Settings.items.push({ id: 'prof', label: 'Profile', value: Account.profileName() });
+      Settings.items.push({ id: 'sync', label: 'Sync Continue Watching now', value: Account.lastPull ? 'Last: ' + Settings.ago(Account.lastPull) : '' });
+    } else Settings.items.push({ id: 'signin', label: 'Nuvio account', value: 'Sign in to share Continue Watching with Nuvio' });
+    if (Remote.base()) Settings.items.push({ id: 'remote', label: 'Phone remote', value: Remote.on() ? 'Show the code for your phone' : 'Off' });
+    Settings.items = Settings.items.concat([
       { id: 'res', label: 'Best quality to pick', value: p.maxRes >= 2160 ? '4K' : '1080p' },
       { id: 'lang', label: 'Audio language', value: p.lang === 'any' ? 'Any' : 'English first' },
       { id: 'next', label: 'Play the next episode automatically', value: p.autoNext ? 'On' : 'Off' },
       { id: 'subs', label: 'English subtitles', value: Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' ? 'Off' : 'On' },
       { id: 'clear', label: 'Clear Continue Watching', value: Store.cw().length + (Store.cw().length === 1 ? ' title' : ' titles') },
+      { id: 'anim', label: 'Animations', value: App.lite ? 'Off (faster on older TVs)' : 'On' },
       { id: 'reload', label: 'Reload home rows', value: '' }
-    ];
+    ]);
     if (Update.latest) Settings.items.unshift({ id: 'update', label: 'Update ready: Nuvio Basic ' + Update.latest, value: 'How to install' });
   },
-  open: function () { Settings.build(); Settings.paint(); },
+  open: function () { Settings.build(); if (Settings.f >= Settings.items.length) Settings.f = 0; Settings.paint(); },
+  ago: function (t) { var m = Math.round((now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; },
+  /* The phone remote's link as a QR code, plus the link itself for typing. */
+  showRemote: function () {
+    var link = Remote.link();
+    $('setInfo').innerHTML = '<div class="rq">' + SignIn.qr(link, 6) + '<div><b>Phone remote</b><br>Scan this with the iPhone camera, then tap <i>Share → Add to Home Screen</i>.<br>' +
+      'From the phone: play a show, continue where you left off, pause, skip or stop.<br><span class="lnk">' + esc(link) + '</span></div></div>';
+  },
   paint: function (focused) {
     var h = '';
     for (var i = 0; i < Settings.items.length; i++) {
@@ -1084,16 +1154,23 @@ var Settings = {
       h += '<div class="set' + (focused !== false && Top.f < 0 && i === Settings.f ? ' focus' : '') + '">' + esc(x.label) + '<b>' + esc(x.value) + '</b></div>';
     }
     $('setList').innerHTML = h;
+    $('setList').style.transform = 'translate3d(0,' + (-Math.max(0, Settings.f - 5) * 98) + 'px,0)';
     var hosts = []; for (var a = 0; a < CFG.streamAddons.length; a++) hosts.push(hostOf(CFG.streamAddons[a]));
     $('setInfo').innerHTML = '';
-    $('setList').innerHTML = h + '<div class="setfoot">' + 'Sources: ' + esc(hosts.join(', ') || 'none set') + '<br>Set up by TV Setup' + (CFG.builtAt ? ' on ' + esc(CFG.builtAt) : '') + '. To change addons, edit them in TV Setup on your phone and run Samsung setup again.<br>Nuvio Basic ' + esc(CFG.version || '') + '</div>';
+    $('setList').innerHTML = h + '<div class="setfoot">' + (Account.on() ? 'Continue Watching is shared with Nuvio on your other devices (' + esc(Account.profileName()) + '). What plays next is always picked here, from the show\'s own episode list.<br>' : '') + 'Sources: ' + esc(hosts.join(', ') || 'none set') + '<br>Set up by TV Setup' + (CFG.builtAt ? ' on ' + esc(CFG.builtAt) : '') + '. To change addons, edit them in TV Setup on your phone and run Samsung setup again.<br>Nuvio Basic ' + esc(CFG.version || '') + '</div>';
   },
   key: function (k) {
     if (k === KEY.UP) { if (Settings.f > 0) Settings.f--; else { Top.enter('settings'); Settings.paint(false); return; } }
     else if (k === KEY.DOWN && Settings.f < Settings.items.length - 1) Settings.f++;
     else if (k === KEY.ENTER) {
       var id = Settings.items[Settings.f].id, p = Store.prefs();
-      if (id === 'res') Store.setPref('maxRes', p.maxRes >= 2160 ? 1080 : 2160);
+      if (id === 'signin') { SignIn.open(); return; }
+      if (id === 'acct') { Account.signOut(); UI.toast('Signed out of Nuvio on this TV'); }
+      else if (id === 'prof') Account.nextProfile();
+      else if (id === 'sync') { UI.toast('Syncing…', 2000); Account.flush(); Account.pull(function (ok, e) { UI.toast(ok ? 'Continue Watching is up to date' : 'Couldn\'t sync (' + e + ')'); if (App.top() === 'settings') Settings.open(); }); }
+      else if (id === 'remote') { Settings.paint(); Settings.showRemote(); return; }
+      else if (id === 'anim') { App.lite = !App.lite; Store.set('lite', App.lite); App.applyLite(); }
+      else if (id === 'res') Store.setPref('maxRes', p.maxRes >= 2160 ? 1080 : 2160);
       else if (id === 'lang') Store.setPref('lang', p.lang === 'any' ? 'en' : 'any');
       else if (id === 'next') Store.setPref('autoNext', !p.autoNext);
       else if (id === 'subs') Store.set('subs', Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' ? 'eng' : 'off');
@@ -1109,7 +1186,10 @@ var Settings = {
 
 /* ---------------------------------------------------------------- app shell */
 var App = {
-  stack: ['home'], exitArmed: 0,
+  stack: ['home'], exitArmed: 0, lite: false,
+  /* Older TVs (2017-2018) get no animations: transitions cost more there than they're worth. */
+  applyLite: function () { document.documentElement.className = App.lite ? 'lite' : ''; },
+  oldTv: function () { var m = /Chrome\/(\d+)/.exec(navigator.userAgent); return !!(m && +m[1] < 56) || /Tizen 3\./.test(navigator.userAgent); },
   top: function () { return App.stack[App.stack.length - 1]; },
   push: function (id) { App.stack.push(id); UI.show(id); },
   pop: function () {
@@ -1127,6 +1207,7 @@ var App = {
     else if (id === 'settings') Settings.open();
     else if (id === 'detail') Detail.paint();
     else if (id === 'sources') Sources.paint();
+    else if (id === 'signin') SignIn.paint();
   },
   exit: function () {
     try { tizen.application.getCurrentApplication().exit(); } catch (e) { UI.toast('Bye'); }
@@ -1151,6 +1232,7 @@ var App = {
       Top.key(k); return;
     }
     var top = App.top();
+    if (top === 'signin' && (k === KEY.BACK || k === KEY.ESC || k === KEY.BKSP)) { Account.stopLogin(); App.pop(); return; }
     if (k === KEY.BACK || k === KEY.ESC || (k === KEY.BKSP && top !== 'search')) {
       if (top === 'detail' && Detail.back()) return;
       if (App.pop()) return;
@@ -1165,12 +1247,16 @@ var App = {
     else if (top === 'search') { if (k === KEY.BKSP) { Search.q = Search.q.slice(0, -1); Search.type(); Search.paint(); } else Search.key(k); }
     else if (top === 'sources') Sources.key(k);
     else if (top === 'settings') Settings.key(k);
+    else if (top === 'signin') SignIn.key(k);
   },
   init: function () {
+    App.lite = Store.get('lite', App.oldTv()); App.applyLite();
     App.keys();
     Home.init(); Search.init();
     document.addEventListener('keydown', App.onKey);
     document.addEventListener('visibilitychange', function () {
+      if (document.hidden) Account.flush();
+      else if (Account.on() && now() - Account.lastPull > 60000 && !Play.active) Account.pull();
       if (!Play.active) return;
       if (document.hidden) { Play.save(); Play.B.suspend(); }
       else { Play.B.restore(); }
@@ -1180,6 +1266,8 @@ var App = {
     setInterval(Play.endCheck, 1000);
     UI.show('home');
     Home.load();
+    Account.init();
+    Remote.start();
   }
 };
 

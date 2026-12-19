@@ -154,7 +154,9 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
 
   // Backup of saved TVs and settings (the Samsung certificate has its own encrypted backup).
   handlers.set("backup:export", async () => {
-    const settings = await store.getSettings();
+    const raw = await store.getSettings();
+    // The Nuvio account session for Nuvio Basic stays out too: sign in again after a restore.
+    const settings = raw.basic?.nuvio ? { ...raw, basic: { ...raw.basic, nuvio: null } } : raw;
     // Developer Mode keys and passphrases stay out of the file: the TV hands them out again on connect.
     const devices = (await store.listDevices()).map(({ lg: lgSecrets, ...device }) => (lgSecrets?.token ? { ...device, lg: { token: lgSecrets.token } } : device));
     const stamp = new Date().toISOString().slice(0, 10);
@@ -188,6 +190,8 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   // Older Samsung (Orsay, 2011-2014): Nuvio Lite + Plex through User App Sync, and the TV's HTTPS relay.
   handlers.set("basic:config", async () => nuvioBasic.getConfig());
   handlers.set("basic:setConfig", async (_event, patch) => nuvioBasic.setConfig(patch || {}));
+  handlers.set("basic:nuvioLogin", async (_event, request) => nuvioBasic.nuvioLogin(request || {}));
+  handlers.set("basic:nuvioLogout", async () => nuvioBasic.nuvioLogout());
   handlers.set("orsay:config", async () => orsay.getConfig());
   handlers.set("orsay:setConfig", async (_event, patch) => orsay.setConfig(patch || {}));
   handlers.set("orsay:setPlexZip", async (_event, zipPath) => {

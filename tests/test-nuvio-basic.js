@@ -42,6 +42,51 @@ t("episode matching", () => {
   assert.strictEqual(Core.matchesEpisode("The.Show.S02.Complete\nThe.Show.S02E07.mkv", 2, 3), false);
 });
 
+// ---------------------------------------------------------------- account sync
+t("progress rows from the Nuvio account", () => {
+  const rows = Core.parseProgressRows([
+    { content_id: "tt1", content_type: "series", season: 1, episode: 2, position: 600000, duration: 2400000, updated_at: "2026-12-10T10:00:00Z" },
+    { content_id: "tt1", content_type: "series", season: 1, episode: 1, position: 2390000, duration: 2400000, last_watched: 1765300000000 },
+    { content_id: "tt2:3:4", content_type: "series", position_ms: 100000, duration_ms: 3000000, position: 100, duration: 3000, updated_at: 1797000000 },
+    { content_id: "tt9", content_type: "movie", position: 5000000, duration: 5400000, updated_at: "2026-12-11T00:00:00Z" },
+    { content_id: "tt8", content_type: "movie", position: 600000, duration: 6000000, updated_at: "2026-12-12T00:00:00Z" },
+    { content_id: "tt7", content_type: "movie", position: 10, duration: 30000 }
+  ]);
+  assert.strictEqual(rows.length, 5, "too-short rows dropped");
+  assert.deepStrictEqual([rows[0].videoId, rows[0].key, rows[0].t], ["tt1:1:2", "tt1_s1e2", Date.parse("2026-12-10T10:00:00Z")]);
+  assert.deepStrictEqual([rows[2].contentId, rows[2].season, rows[2].episode, rows[2].pos, rows[2].t], ["tt2", 3, 4, 100000, 1797000000000], "old composite id, ms columns win, seconds timestamp");
+  const cw = Core.cwFromProgress(rows, { tt8: Date.parse("2026-12-13T00:00:00Z") });
+  assert.deepStrictEqual(cw.map((x) => x.videoId), ["tt2:3:4", "tt1:1:2"], "newest per title; finished movie and removed title left out");
+  const fin = Core.cwFromProgress(Core.parseProgressRows([{ content_id: "tt1", season: 1, episode: 3, position: 2300000, duration: 2400000, updated_at: 5 }]));
+  assert.ok(fin.length === 1 && Core.finished(fin[0]), "finished episode stays, so the next one can be offered");
+  const row = Core.pushRow("tt1", "series", 1, 3, 1234.4, 2400000, 99);
+  assert.deepStrictEqual(row, { content_id: "tt1", content_type: "series", video_id: "tt1:1:3", season: 1, episode: 3, position: 1234, duration: 2400000, last_watched: 99, progress_key: "tt1_s1e3" });
+  assert.deepStrictEqual(Core.pushRow("tt9", "movie", null, null, 5, 6000000, 1).season, null);
+});
+
+t("phone and Siri commands", () => {
+  const c = Core.sayCommand;
+  assert.deepStrictEqual(c("Continue"), { t: "continue" });
+  assert.deepStrictEqual(c("keep watching on the TV"), { t: "continue" });
+  assert.deepStrictEqual(c("pause"), { t: "pause" });
+  assert.deepStrictEqual(c("Play"), { t: "resume" });
+  assert.deepStrictEqual(c("next episode"), { t: "next" });
+  assert.deepStrictEqual(c("stop"), { t: "stop" });
+  assert.deepStrictEqual(c("go back 30 seconds"), { t: "seek", by: -30000 });
+  assert.deepStrictEqual(c("skip ahead 2 minutes"), { t: "seek", by: 120000 });
+  assert.deepStrictEqual(c("Play The Office"), { t: "search", q: "the office" });
+  assert.deepStrictEqual(c("watch Severance season 2 episode 3"), { t: "search", q: "severance", season: 2, episode: 3 });
+  assert.deepStrictEqual(c("bluey s3e10"), { t: "search", q: "bluey", season: 3, episode: 10 });
+  assert.deepStrictEqual(c("the bear show"), { t: "search", q: "the bear" });
+  const res = [{ id: "a", name: "The Office (UK)" }, { id: "b", name: "The Office" }, { id: "c", name: "Office Space" }];
+  assert.strictEqual(Core.bestMatch(res, "the office").id, "b", "exact title wins");
+  assert.strictEqual(Core.bestMatch(res, "office", { c: 1 }).id, "c", "one she's watching wins a close call");
+  // The Worker carries its own copy of the same rules.
+  const w = fs.readFileSync(path.join(__dirname, "..", "remote", "tv-remote-worker.js"), "utf8");
+  const ws = new Function(/function sayCommand[\s\S]*?\n}\n/.exec(w)[0] + "; return sayCommand;")();
+  for (const q of ["Continue", "pause", "Play", "go back 30 seconds", "watch Severance season 2 episode 3", "bluey s3e10", "the bear show", "next episode"]) assert.deepStrictEqual(ws(q), c(q), "worker agrees on: " + q);
+});
+
 const meta = {
   id: "tt1", type: "series", name: "Show",
   videos: [
@@ -64,6 +109,14 @@ t("next episode", () => {
 
 // ---------------------------------------------------------------- ranking
 const S = (name, title, extra = {}) => ({ name, title, url: "http://x/" + encodeURIComponent(title), ...extra });
+t("big files and remuxes rank below a normal 1080p", () => {
+  const r = Core.rank([
+    S("[RD+] Torrentio\n1080p", "Movie.2024.1080p.BluRay.REMUX.AVC.DTS-HD.MA-FGT\n\uD83D\uDCBE 32 GB"),
+    S("[RD+] Torrentio\n1080p", "Movie.2024.1080p.WEB-DL.DDP5.1.H.264-FLUX\n\uD83D\uDCBE 4.2 GB")
+  ], { maxRes: 1080, lang: "en" });
+  assert.ok(/WEB-DL/.test(r[0].s.title));
+});
+
 t("ranking: just a good 1080p English source", () => {
   const list = [
     S("[RD+] Torrentio\n4k", "The.Show.S02E03.2160p.ITA.WEB-DL \uD83C\uDDEE\uD83C\uDDF9\n\uD83D\uDCBE 6.1 GB"),
@@ -190,7 +243,14 @@ t("cache markers", () => {
   assert.strictEqual(appEl.getAttribute("package"), "NuvBasic01");
   assert.ok(/^[A-Za-z0-9]{10}$/.test(appEl.getAttribute("package")), "Tizen package id is 10 alphanumerics");
   assert.strictEqual(appEl.getAttribute("id"), "NuvBasic01.NuvioBasic");
-  assert.strictEqual(appEl.getAttribute("required_version"), "4.0");
+  assert.strictEqual(appEl.getAttribute("required_version"), "3.0", "installs on 2017 (Tizen 3) TVs too");
+  for (const f of ["account.js", "qrcode.js", "wordmark.png"]) assert.ok(zip.files[f], `${f} in the WGT`);
+  const html = await zip.files["index.html"].async("string");
+  assert.ok(html.indexOf("account.js") > html.indexOf("core.js") && html.indexOf("account.js") < html.indexOf("app.js"), "account.js loads between core.js and app.js");
+  assert.strictEqual(CFG.nuvio.url, "https://api.nuvio.tv");
+  assert.ok(!CFG.nuvio.refresh, "not signed in: no session in the app");
+  assert.ok(/^https:\/\/.+workers\.dev$/.test(CFG.remote.url) && /^[a-z0-9]{12}$/.test(CFG.remote.room), "phone remote configured");
+  assert.strictEqual(CFG.remote.room, (await basic.getConfig()).room, "remote code stays the same between builds");
   assert.ok(/tv\.inputdevice/.test(xml) && /privilege\/internet/.test(xml));
   n++; console.log("ok build", path.basename(built.path), fs.statSync(built.path).size, "bytes");
 
@@ -228,6 +288,19 @@ t("cache markers", () => {
   assert.deepStrictEqual(samsung.stepsFor({ app: "both" }).map((s) => s.id), ["connect", "cert", "upload", "install", "basic", "finish"]);
   assert.deepStrictEqual(samsung.stepsFor({}).map((s) => s.id), ["connect", "cert", "upload", "install", "finish"]);
   n++; console.log("ok steps");
+
+  // Nuvio account from the phone: the session goes into the app, never back to the phone UI or a backup.
+  await store.setSettings({ basic: { ...(await store.getSettings()).basic, nuvio: { refresh: "RT123", email: "m@example.com", profile: 2, profiles: [{ i: 1, name: "Dave" }, { i: 2, name: "Maggie" }] } } });
+  const shown = await basic.getConfig();
+  assert.deepStrictEqual([shown.nuvio.email, shown.nuvio.profile, shown.nuvio.signedIn, shown.nuvio.refresh], ["m@example.com", 2, true, undefined], "phone sees who, not the session");
+  const b3 = await basic.build(shown, out);
+  const c3 = new Function((await (await JSZip.loadAsync(fs.readFileSync(b3.path))).files["config.js"].async("string")) + "; return CFG;")();
+  assert.deepStrictEqual([c3.nuvio.refresh, c3.nuvio.profile], ["RT123", 2], "session handed to the TV");
+  const kept = await basic.setConfig({ ...shown, nuvioProfile: 1, maxRes: 1080 });
+  assert.strictEqual(kept.nuvio.profile, 1, "profile pick saved");
+  assert.strictEqual((await store.getSettings()).basic.nuvio.refresh, "RT123", "saving other settings keeps the session");
+  assert.strictEqual((await basic.nuvioLogout()).nuvio, null);
+  n++; console.log("ok nuvio account config");
 
   // English subtitles default on, and passed to the TV.
   assert.strictEqual((await basic.getConfig()).subs, "eng");

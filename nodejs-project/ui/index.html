@@ -657,7 +657,7 @@ function viewPlan() {
     const app = c.app || "legacy";
     body += `<div class="group"><div class="head"><b>Which Nuvio</b></div>
       ${radio("sapp", "legacy", app, "Nuvio Legacy", "The full native app. Signs in with your Nuvio account, so addons, library and Continue Watching sync.", s.recommendations.app === "legacy")}
-      ${radio("sapp", "basic", app, "Nuvio Basic", "Simple and steady. Always plays the episode you picked, puts English sources first and switches to the English audio track, skips files Samsung TVs can't play (Dolby Vision only, DTS, TrueHD), and moves to another source if one won't start. No Nuvio account: it uses your addon links below and keeps Continue Watching on the TV.", s.recommendations.app === "basic")}
+      ${radio("sapp", "basic", app, "Nuvio Basic", "Simple and steady, and quick on older TVs. Always plays the next episode of the show you're watching, picks a normal 1080p English source, skips files Samsung TVs can't play (Dolby Vision only, DTS, TrueHD), and moves to another source if one won't start. Can share Continue Watching with your Nuvio account, and has a phone remote.", s.recommendations.app === "basic")}
       ${radio("sapp", "both", app, "Both", "Nuvio Basic for everyday watching, Nuvio Legacy kept for your account. Two apps in the TV's app bar.", s.recommendations.app === "both")}</div>`;
     if (app !== "legacy") body += basicPanel();
     if (app !== "basic") body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
@@ -725,8 +725,43 @@ function basicPanel() {
     ${toggle("nb-lang", b.lang !== "any", "English first", "English audio: foreign-language releases go to the bottom, and multi-language files switch to the English track.")}
     ${toggle("nb-subs", b.subs !== "off", "English subtitles on", "Uses the file's own English subtitles, or finds English ones online. Green on the remote turns them off.")}
     ${toggle("nb-next", b.autoNext, "Play the next episode automatically", "A countdown in the last 20 seconds, then the next episode starts by itself.")}
+  </div>
+  <div class="group"><div class="head"><b>Nuvio account</b><span class="muted">Continue Watching shared with Nuvio Classic</span></div>
+    ${b.nuvio?.signedIn ? `<div class="opt"><span><span class="t">Signed in as ${esc(b.nuvio.email)}</span><span class="d">Basic reads and saves watch progress here, so Continue Watching matches Nuvio on her other devices. What plays next is still picked by Basic from the show's own episode list.</span></span></div>
+      ${(b.nuvio.profiles || []).length > 1 ? `<label class="field" style="padding:0 16px"><span>Profile</span><select id="nb-profile">${b.nuvio.profiles.map((p) => `<option value="${p.i}" ${p.i === b.nuvio.profile ? "selected" : ""}>${esc(p.name || "Profile " + p.i)}</option>`).join("")}</select></label>` : ""}
+      <div class="row" style="padding:0 16px 14px"><button class="btn danger" id="nb-logout">Sign out</button></div>`
+    : `<div class="opt" style="padding-bottom:0"><span class="d">Optional. Sign in here and the TV starts signed in, or skip it and sign in on the TV with a QR code (Settings → Nuvio account). The password is only used to sign in, not saved.</span></div>
+      <div style="padding:12px 16px 0"><label class="field"><span>Email</span><input type="email" id="nb-email" autocapitalize="off" autocomplete="off" spellcheck="false"></label>
+      <label class="field"><span>Password</span><input type="password" id="nb-pass" autocomplete="off"></label>
+      <button class="btn" id="nb-login">Sign in</button><div style="height:14px"></div></div>`}
+  </div>
+  <div class="group"><div class="head"><b>Phone remote</b><span class="muted">play from her iPhone or Siri</span></div>
+    ${toggle("nb-remote", b.remote !== false, "Phone remote", "A page for the iPhone (save it to the Home Screen) that plays a show, continues where she left off, pauses or skips. Works while Nuvio Basic is open on the TV.")}
+    ${b.remoteLink ? `<div class="opt" style="padding-top:0"><span class="d"><b>Her link</b> (also shown as a QR code on the TV under Settings → Phone remote):<br><code style="word-break:break-all">${esc(b.remoteLink)}</code><br>
+      <button class="link" id="nb-copy-remote">Copy link</button> &nbsp; <button class="link" id="nb-copy-siri">Copy Siri link</button><br>
+      Siri: in the Shortcuts app, make a shortcut with <b>Dictate Text</b>, then <b>Get Contents of URL</b> with the Siri link plus the dictated text, then <b>Speak Text</b>. Name it "TV" and say "Hey Siri, TV", then "continue" or a show's name.</span></div>` : ""}
   </div>`;
 }
+document.addEventListener("click", async (e) => {
+  const b = state.basicCfg;
+  if (!b) return;
+  if (e.target.id === "nb-copy-remote") { bridge?.copyText(b.remoteLink); toast("Link copied. Text it to her phone."); }
+  if (e.target.id === "nb-copy-siri") { bridge?.copyText(b.siriLink); toast("Siri link copied"); }
+  if (e.target.id === "nb-login") {
+    const keep = basicCollect(); if (keep) Object.assign(b, keep);
+    e.target.disabled = true; e.target.textContent = "Signing in…";
+    try { state.basicCfg = await invoke("basic:nuvioLogin", { email: $("nb-email").value, password: $("nb-pass").value }); toast("Signed in. Run setup to put it on the TV."); }
+    catch (err) { toast(err.message, 6000); }
+    if (keep) Object.assign(state.basicCfg, keep);
+    viewPlan();
+  }
+  if (e.target.id === "nb-logout") {
+    const keep = basicCollect();
+    try { state.basicCfg = await invoke("basic:nuvioLogout"); } catch (err) { toast(err.message, 5000); }
+    if (keep) Object.assign(state.basicCfg, keep);
+    viewPlan();
+  }
+});
 function basicCollect() {
   if (!$("nb-addons")) return null;
   return {
@@ -735,7 +770,9 @@ function basicCollect() {
     lang: document.querySelector('input[name="nb-lang"]')?.checked === false ? "any" : "en",
     autoNext: document.querySelector('input[name="nb-next"]')?.checked !== false,
     subs: document.querySelector('input[name="nb-subs"]')?.checked === false ? "off" : "eng",
-    scrapers: Object.fromEntries((state.basicCfg?.extras || []).map((x) => [x.id, document.querySelector(`input[name="nb-x-${x.id}"]`)?.checked !== false]))
+    scrapers: Object.fromEntries((state.basicCfg?.extras || []).map((x) => [x.id, document.querySelector(`input[name="nb-x-${x.id}"]`)?.checked !== false])),
+    remote: document.querySelector('input[name="nb-remote"]')?.checked !== false,
+    ...($("nb-profile") ? { nuvioProfile: Number($("nb-profile").value) } : {})
   };
 }
 
