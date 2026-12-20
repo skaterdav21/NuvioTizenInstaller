@@ -7,7 +7,7 @@
  * Continue Watching matches) and writes its own progress back, but every decision about what plays
  * (next episode, which source) is made here from the show's own episode list.
  */
-/* global CFG, Core, Store, Net, UI, Home, Detail, Play, App, Settings, esc, now, epLabel, trimAddon, qrcode, KEY */
+/* global CFG, Core, Store, Net, UI, Home, Detail, Play, App, Settings, Search, Subs, esc, now, epLabel, trimAddon, qrcode, KEY */
 
 var NUVIO = {
   url: 'https://api.nuvio.tv',
@@ -416,7 +416,10 @@ var Remote = {
     else if (t === 'toggle') { if (Play.active) Play.togglePause(); }
     else if (t === 'stop') { if (Play.active) { Play.close(); App.focusScreen(App.top()); } }
     else if (t === 'next') { if (Play.active && Play.video && Core.nextEpisode(Play.meta, Play.video.season, Play.video.episode)) { Play.upNext = null; Play.playNext(); } }
-    else if (t === 'seek') { if (Play.active && Play.firstTime) { Play.pos = Math.max(0, Math.min((Play.dur || 1e12) - 5000, Play.pos + (+c.by || 0))); Play.B.seek(Play.pos); Play.osd(); } }
+    else if (t === 'seek') { if (Play.active && Play.firstTime) { Play.pos = Math.max(0, Math.min((Play.dur || 1e12) - 5000, Play.pos + (+c.by || 0))); Play.seekedAt = now(); Play.anchor = { ms: Play.pos, t: now() }; Play.B.seek(Play.pos); Play.osd(); } }
+    else if (t === 'subdelay') { if (Play.active && Play.sub.k === 'o') { Subs.setDelay(Subs.delay + (+c.by || 0)); Play.timing(0); } else if (Play.active) UI.toast(Play.sub.k === 't' ? 'Built-in subtitles are already timed to the file' : 'Subtitles are off', 3000); }
+    else if (t === 'subs') { if (Play.active) Play.cycleSubs(); }
+    else if (t === 'type') { Search.fromPhone(c.q); return; }
     else if (t === 'continue') Remote.continueLatest(c.id);
     else if (t === 'play' && c.id) Remote.playTitle({ id: c.id, type: c.type === 'series' ? 'series' : 'movie', name: c.name || '' }, c.season, c.episode);
     else return;

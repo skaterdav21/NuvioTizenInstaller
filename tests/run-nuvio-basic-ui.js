@@ -18,7 +18,7 @@ fs.mkdirSync(OUT, { recursive: true });
 const hits = [];
 let base = "";
 const img = (f) => `${base}/img/${f}`;
-const tio = (q, t, file, bg, extra = {}) => ({ name: `[RD+] Torrentio\n${q}`, title: `${t}\n💾 2.1 GB ⚙️ ThePirateBay`, url: `${base}/v/${file}.mp4`, behaviorHints: bg ? { bingeGroup: bg } : {}, ...extra });
+const tio = (q, t, file, bg, extra = {}) => ({ name: `[RD+] Torrentio\n${q}`, title: `${t}\n💾 2.1 GB ⚙️ ThePirateBay`, url: `${base}/v/${file}.mp4`, behaviorHints: { ...(bg ? { bingeGroup: bg } : {}), filename: `${t.split("\n")[0]}.mkv`, videoSize: 2254857830 }, ...extra });
 
 function routes(u) {
   if (u === "/catalog/movie/top.json") return { metas: [{ id: "tt9", type: "movie", name: "Test Movie", poster: img("p0.jpg"), background: img("bg2.jpg"), description: "A movie for testing.", releaseInfo: "2024", imdbRating: "7.1" }]
@@ -191,6 +191,30 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   await key(404, 600);
   assert.strictEqual(await page.evaluate(() => Play.subLabel(Play.sub)), "English (online)", "and back on");
   console.log("ok English subtitles on by default, Green cycles");
+  const subReq = hits.filter((h) => /^\/subs\/subtitles\//.test(h));
+  assert.ok(subReq.some((h) => /videoSize=2254857830&filename=.+\.mkv\.json$/.test(h)), "subtitles asked for this exact file: " + subReq.join(", "));
+  console.log("ok subtitles requested for the exact file:", subReq[subReq.length - 1]);
+  // Subtitle timing: Down opens it, Right twice = 0.5 s later, OK closes without pausing; kept for the episode.
+  await key("down", 300);
+  assert.strictEqual(await page.evaluate(() => document.getElementById("picked").className), "timing", "timing panel opens");
+  await key("right", 150); await key("right", 300);
+  const tm = await page.evaluate(() => ({ d: Subs.delay, txt: document.getElementById("picked").textContent, saved: Subs.savedDelay() }));
+  assert.ok(tm.d === 500 && tm.saved === 500 && /later 0\.50 s/.test(tm.txt), "timing moved and saved: " + JSON.stringify(tm));
+  await key("ok", 300);
+  assert.deepStrictEqual(await page.evaluate(() => [document.getElementById("picked").className, Play.paused]), ["hidden", false], "OK closes the panel, doesn't pause");
+  await page.evaluate(() => Subs.setDelay(0));
+  console.log("ok subtitle timing panel");
+  // AutoSync inside the app: a reference 2.4 s later than these subtitles moves them, and says so.
+  const as = await page.evaluate(() => {
+    const cues = []; let t = 5000;
+    for (let i = 0; i < 200; i++) { cues.push({ s: t, e: t + 1800, t: "l" + i }); t += 2100 + ((i * 7919) % 3000); }
+    Subs.cues = cues; Subs.off = 0; Subs.scale = 1; Subs.synced = false;
+    Subs.ref = cues.slice(10, 22).map((c) => c.s + 2400);
+    Subs.evaluate();
+    return { off: Subs.off, synced: Subs.synced, toast: document.getElementById("toast").textContent, label: Play.subLabel(Play.sub) };
+  });
+  assert.ok(Math.abs(as.off - 2400) <= 100 && as.synced && /lined up/.test(as.toast) && /synced/.test(as.label), "AutoSync applied: " + JSON.stringify(as));
+  console.log("ok AutoSync shifted the subtitles", as.off, "ms:", as.toast);
   const osdSrc = await page.evaluate(() => document.getElementById("osdSrc").textContent);
   assert.ok(/1080p {2}· {2}2\.1 GB {2}· {2}Torrentio/.test(osdSrc), "size shown on the player: " + osdSrc);
   assert.ok(!hits.includes("/v/ita.mp4") && !hits.includes("/v/wrong.mp4"), "never touched the Italian or wrong-episode file");
@@ -275,7 +299,10 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   const sset = await page.evaluate(() => document.getElementById("setList").textContent);
   assert.ok(/maggie@example\.com/.test(sset) && /Profile/.test(sset), "account in Settings: " + sset.slice(0, 200));
   await key("back", 300); await key("back", 900);
-  const cwRow = await page.evaluate(() => Array.prototype.map.call(document.querySelectorAll("#homeRowsr0 .card"), (c) => c.textContent).join(" | "));
+  // The row redraws once the remote has been still for a moment.
+  const rowText = () => page.evaluate(() => Array.prototype.map.call(document.querySelectorAll("#homeRowsr0 .card"), (c) => c.textContent).join(" | "));
+  await waitFor(async () => /Other Show.*Next: S1 E2/.test(await rowText()), 8000).catch(() => {});
+  const cwRow = await rowText();
   assert.ok(/Other Show.*Next: S1 E2/.test(cwRow), "finished episode on another device shows the next one: " + cwRow);
   await shot("15-home-account-cw");
   console.log("ok account Continue Watching:", cwRow);
@@ -290,6 +317,9 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   queueCmd({ t: "pause" });
   await waitFor(() => page.evaluate(() => Play.paused), 8000);
   console.log("ok phone remote paused it");
+  await page.waitForTimeout(700);
+  const pz = await page.evaluate(() => ({ cls: document.getElementById("paused").className, txt: document.getElementById("pzInfo").textContent }));
+  assert.ok(pz.cls === "info" && /You're watching/.test(pz.txt) && /Test Movie/.test(pz.txt), "Nuvio-style pause screen: " + JSON.stringify(pz));
   await shot("16-remote-paused");
   queueCmd({ t: "stop" });
   await waitFor(() => page.evaluate(() => !Play.active), 8000);
@@ -299,6 +329,15 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   console.log("ok progress pushed to the account:", JSON.stringify(pushed.p_entries.find((e) => e.content_id === "tt9")));
   await waitFor(async () => acct.states.some((s) => (s.cw || []).some((e) => e.name === "Other Show")), 8000);
   console.log("ok phone page gets Continue Watching from the TV");
+
+  // ---- Search: QR code to type on the phone; the text shows up on the TV as it's typed.
+  queueCmd({ t: "type", q: "test" });
+  await waitFor(() => page.evaluate(() => App.top() === "search" && Search.q === "TEST"), 8000);
+  const sp = await page.evaluate(() => ({ qr: !!document.querySelector("#sPhone img"), q: document.getElementById("sQuery").textContent }));
+  assert.ok(sp.qr && sp.q === "TEST", "search QR and phone typing: " + JSON.stringify(sp));
+  await page.waitForTimeout(1800);
+  await shot("18-search-phone-typing");
+  console.log("ok typing from the phone fills Search");
 
   assert.deepStrictEqual(errors, [], "no script errors: " + errors.join("\n"));
 

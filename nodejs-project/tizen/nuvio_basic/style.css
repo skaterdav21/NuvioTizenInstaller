@@ -138,8 +138,6 @@ body:not(.playing) #subs { display: none; }
 #osdTimes { font-size: 24px; color: #ddd; margin-top: 14px; }
 #osdLeft { float: right; }
 #osdKeys { font-size: 22px; color: #bbb; margin-top: 18px; }
-#paused { position: absolute; z-index: 41; left: 910px; top: 470px; width: 100px; height: 100px; line-height: 100px; text-align: center;
-  border-radius: 50%; background: rgba(0,0,0,0.667); font-size: 44px; font-weight: 800; letter-spacing: -6px; }
 #upnext { position: absolute; z-index: 45; right: 96px; bottom: 120px; width: 560px; padding: 26px 30px; border-radius: 14px; background: rgba(20,20,20,0.949);
   box-shadow: 0 0 0 2px rgba(255,255,255,0.188); font-size: 24px; color: #ccc; }
 #upnext b { display: block; color: #fff; font-size: 30px; margin: 6px 0 14px; }
@@ -197,3 +195,29 @@ html.lite .row.dim { opacity: 1; }
 /* The backdrop, its shading and the top bar each get their own GPU layer: changing the backdrop then
    repaints only the picture, not the big gradients on top of it. */
 #heroImg, #hero .shade, #topbar, #dBg, #detail .shade { -webkit-transform: translateZ(0); transform: translateZ(0); }
+#picked.timing { top: auto; bottom: 240px; left: 50%; -webkit-transform: translateX(-50%); transform: translateX(-50%); text-align: center; font-size: 24px; line-height: 40px; color: #ddd; }
+#picked.timing b { color: #fff; font-size: 32px; }
+
+/* Paused, the way Nuvio shows it: the picture dims from the left, "You're watching" with the title,
+   episode and its description, and the time top right. No big glyph in the middle. */
+#paused { position: absolute; z-index: 39; left: 0; top: 0; width: 1920px; height: 1080px; }
+#paused .pz-shade { position: absolute; left: 0; top: 0; width: 1920px; height: 1080px;
+  background: linear-gradient(90deg, rgba(0,0,0,0.85) 0%, rgba(0,0,0,0.55) 45%, rgba(0,0,0,0.1) 80%); }
+#pzInfo { position: absolute; left: 96px; top: 190px; width: 860px; opacity: 0; transition: opacity .5s; }
+#paused.info #pzInfo { opacity: 1; }
+html.lite #pzInfo { transition: none; }
+.pz-tag { display: inline-block; font-size: 24px; color: #ddd; background: rgba(255,255,255,0.12); border-radius: 24px; padding: 6px 22px 6px 16px; margin-bottom: 26px; }
+.pz-icon { display: inline-block; width: 18px; height: 20px; margin-right: 12px; position: relative; top: 2px; }
+.pz-icon i { position: absolute; top: 0; width: 6px; height: 20px; border-radius: 3px; background: #fff; }
+.pz-icon i + i { left: 12px; }
+.pz-title { font-size: 64px; font-weight: 800; line-height: 74px; color: #fff; }
+.pz-logo { max-width: 620px; max-height: 190px; display: block; margin-bottom: 8px; }
+.pz-meta { font-size: 28px; color: #bbb; margin-top: 18px; }
+.pz-ep { font-size: 36px; font-weight: 700; color: #fff; margin-top: 10px; }
+.pz-desc { font-size: 26px; line-height: 38px; color: #ccc; margin-top: 18px; max-height: 190px; overflow: hidden; }
+
+/* Search: a QR code to type on the phone instead of the on-screen keys. */
+#sPhone { position: absolute; left: 1330px; top: 340px; width: 520px; font-size: 24px; line-height: 34px; color: #bbb; }
+#sPhone img { display: block; background: #fff; border-radius: 10px; margin-bottom: 14px; }
+#sPhone b { color: #fff; font-size: 28px; }
+#sPhone.live b { color: #a78bfa; }

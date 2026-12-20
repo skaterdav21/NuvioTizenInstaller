@@ -208,7 +208,8 @@ header b{font-size:22px;background:linear-gradient(90deg,#22d3ee,#3b82f6,#a855f7
 .card{background:#16161f;border-radius:18px;padding:16px;margin-top:14px}
 .np b{display:block;font-size:19px}.np span{color:#aaa;font-size:14px}
 .bar{height:4px;background:#2a2a36;border-radius:2px;margin:12px 0 4px;overflow:hidden}.bar i{display:block;height:100%;background:linear-gradient(90deg,#3b82f6,#a855f7)}
-.ctl{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:12px}
+.ctl{display:grid;grid-template-columns:repeat(5,1fr);gap:8px;margin-top:12px}.ctl3{grid-template-columns:1fr 70px 1fr}.ctl3 button{font-size:14px}
+#typing{border:2px solid #7c3aed}#typing b{display:block;margin-bottom:8px}
 button{appearance:none;border:0;border-radius:14px;background:#23232f;color:#fff;font:600 15px -apple-system,sans-serif;padding:14px 6px}
 button:active{transform:scale(.96);background:#30303f}
 .big{width:100%;margin-top:14px;padding:18px;font-size:18px;background:linear-gradient(90deg,#2563eb,#9333ea)}
@@ -232,8 +233,10 @@ details summary{cursor:pointer;color:#aaa;font-weight:600}
 <div id="app" hidden>
   <div class="card np" id="np"><b id="npT">Nothing playing</b><span id="npS">Pick something below</span><div class="bar"><i id="npB" style="width:0"></i></div>
     <div class="ctl"><button data-c="back">−30s</button><button data-c="toggle">⏯</button><button data-c="fwd">+30s</button><button data-c="next">Next ⏭</button><button data-c="stop">Stop</button></div>
+    <div class="ctl ctl3"><button data-c="subE">Subs earlier</button><button data-c="subs">CC</button><button data-c="subL">Subs later</button></div>
     <button class="big" data-c="continue">Continue where I left off</button>
   </div>
+  <div class="card" id="typing" hidden><b>Typing on the TV</b><span class="muted">What you type here shows up in Search on the TV. Pick a result there with the remote, or tap ▶ below.</span></div>
   <h3>Find something</h3>
   <input id="q" type="search" placeholder="Show or movie" autocomplete="off" enterkeyhint="search">
   <div id="results"></div>
@@ -264,10 +267,10 @@ async function send(cmd, label) {
     setTimeout(state, 2500);
   } catch (e) { toast('Couldn\\'t reach the remote server'); }
 }
-var CMDS = { back: { t: 'seek', by: -30000 }, fwd: { t: 'seek', by: 30000 }, toggle: { t: 'toggle' }, next: { t: 'next' }, stop: { t: 'stop' }, 'continue': { t: 'continue' } };
+var CMDS = { subE: { t: 'subdelay', by: -250 }, subL: { t: 'subdelay', by: 250 }, subs: { t: 'subs' }, back: { t: 'seek', by: -30000 }, fwd: { t: 'seek', by: 30000 }, toggle: { t: 'toggle' }, next: { t: 'next' }, stop: { t: 'stop' }, 'continue': { t: 'continue' } };
 document.addEventListener('click', function (ev) {
   var b = ev.target.closest('button'); if (!b) return;
-  if (b.dataset.c) send(CMDS[b.dataset.c], b.dataset.c === 'continue' ? 'Continuing on the TV' : null);
+  if (b.dataset.c) send(CMDS[b.dataset.c], b.dataset.c === 'continue' ? 'Continuing on the TV' : /^sub/.test(b.dataset.c) ? 'Subtitle timing changed' : null);
   if (b.dataset.play) { var d = JSON.parse(b.dataset.play); send({ t: 'play', id: d.id, type: d.type, name: d.name, season: d.season, episode: d.episode }, 'Playing ' + d.name + (d.season != null ? ' S' + d.season + ' E' + d.episode : '')); }
   if (b.dataset.cont) send({ t: 'continue', id: b.dataset.cont }, 'Continuing on the TV');
   if (b.dataset.open) openShow(JSON.parse(b.dataset.open));
@@ -288,7 +291,12 @@ async function state() {
   } catch (e) { $('st').textContent = 'offline'; }
 }
 var qt;
-$('q').addEventListener('input', function () { clearTimeout(qt); qt = setTimeout(find, 400); });
+var typeMode = new URLSearchParams(location.search).get('type') === '1', tt;
+$('q').addEventListener('input', function () {
+  clearTimeout(qt); qt = setTimeout(find, 400);
+  /* Opened from the TV's Search QR code: mirror the text onto the TV as it's typed. */
+  if (typeMode) { clearTimeout(tt); var v = this.value; tt = setTimeout(function () { fetch('/api/send?tv=' + tv, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ cmd: { t: 'type', q: v } }) }).catch(function () {}); }, 250); }
+});
 $('q').addEventListener('keydown', function (e) { if (e.key === 'Enter') { clearTimeout(qt); find(); this.blur(); } });
 async function find() {
   var q = $('q').value.trim(); $('show').innerHTML = '';
@@ -322,6 +330,7 @@ if (!/^[a-z0-9]{8,40}$/.test(tv)) { $('nocode').hidden = false; $('st').textCont
 else {
   localStorage.setItem('tv', tv);
   if (!new URLSearchParams(location.search).get('tv')) history.replaceState(null, '', '/?tv=' + tv);
+  if (typeMode) { $('typing').hidden = false; setTimeout(function () { $('q').focus(); }, 300); }
   document.querySelector('link[rel=apple-touch-icon]').href = '/icon.svg';
   $('app').hidden = false; $('siri').textContent = location.origin + '/say?tv=' + tv + '&q=';
   state(); setInterval(function () { if (!document.hidden) state(); }, 5000);

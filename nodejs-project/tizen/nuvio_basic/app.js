@@ -682,33 +682,110 @@ var H5 = {
 };
 
 /* ---------------------------------------------------------------- online subtitles */
-/* English subtitles from the OpenSubtitles addon when the file has none built in. Drawn by us, in sync
-   with the player clock, so they work the same on every TV. */
+/* English subtitles from the OpenSubtitles addon when the file has none built in, done the way Nuvio's
+   own TV app does them:
+   - asked for by the exact file (hash, size, file name), so subtitles made for this release come first;
+   - drawn by us on a smooth clock (Samsung only reports the play time every half second or so);
+   - AutoSync: if the file has a subtitle track of its own in any language, its timing is the reference.
+     The downloaded subtitles get shifted (and stretched, for 25 vs 23.976 fps) to line up with it, and if
+     they don't fit at all, the next candidate that does is used instead;
+   - her own timing tweak (Down during playback) is kept per episode, on top of AutoSync. */
 var Subs = {
-  cues: [], on: false, seq: 0,
-  find: function (meta, video, cb) {
+  cues: [], on: false, seq: 0, last: '', off: 0, scale: 1, delay: 0, ref: [], refAt: 0, refT: 0, evalN: 0, synced: false, tried: {}, timer: null, src: null,
+  find: function (meta, video, stream, cb) {
     if (!CFG.subsAddon) { cb([]); return; }
-    var type = meta.type === 'series' ? 'series' : 'movie', id = video ? video.id : meta.id;
-    Net.json(trimAddon(CFG.subsAddon) + '/subtitles/' + type + '/' + id + '.json', function (j) {
-      var out = [], l = j.subtitles || [];
-      for (var i = 0; i < l.length && out.length < 4; i++) if (l[i].url && Core.isEnglish(l[i].lang)) out.push(l[i]);
-      cb(out);
-    }, function () { cb([]); }, 12000);
+    var type = meta.type === 'series' ? 'series' : 'movie', id = video ? video.id : meta.id, extra = Core.subsExtra(stream), base = trimAddon(CFG.subsAddon) + '/subtitles/' + type + '/' + id;
+    var take = function (j) {
+      var out = [], l = (j && j.subtitles) || [], seen = {};
+      for (var i = 0; i < l.length && out.length < 6; i++) if (l[i].url && Core.isEnglish(l[i].lang) && !seen[l[i].url]) { seen[l[i].url] = 1; out.push(l[i]); }
+      return out;
+    };
+    Net.json(base + (extra ? '/' + extra : '') + '.json', function (j) {
+      var out = take(j);
+      if (out.length || !extra) { cb(out); return; }
+      Net.json(base + '.json', function (j2) { cb(take(j2)); }, function () { cb([]); }, 12000);
+    }, function () {
+      if (!extra) { cb([]); return; }
+      Net.json(base + '.json', function (j2) { cb(take(j2)); }, function () { cb([]); }, 12000);
+    }, 12000);
   },
   load: function (url, ok, fail) {
     var seq = ++Subs.seq;
-    Subs.cues = []; Subs.on = true;
+    Subs.cues = []; Subs.on = true; Subs.off = 0; Subs.scale = 1; Subs.synced = false; Subs.evalN = 0; Subs.src = url;
     Net.text(url, function (txt) {
       if (seq !== Subs.seq) return;
       Subs.cues = Core.parseSubs(txt);
-      if (Subs.cues.length) ok(); else fail('empty');
+      if (Subs.cues.length) { Subs.start(); Subs.evaluate(); ok(); } else fail('empty');
     }, function (e) { if (seq === Subs.seq) fail(e); }, 15000);
   },
-  clear: function () { Subs.seq++; Subs.cues = []; Subs.on = false; },
+  clear: function () { Subs.seq++; Subs.cues = []; Subs.on = false; Subs.stop(); Subs.last = ''; },
+  /* Ten times a second while showing: on time to within ~100 ms instead of up to a second late. */
+  start: function () { Subs.stop(); Subs.timer = setInterval(function () { if (Play.active && Subs.on) Subs.show(Play.clock()); }, 100); },
+  stop: function () { clearInterval(Subs.timer); Subs.timer = null; },
   show: function (ms) {
     if (!Subs.on) return;
-    var t = Subs.cues.length ? Core.cueAt(Subs.cues, ms) : '';
+    var t = Subs.cues.length ? Core.cueAtSynced(Subs.cues, ms, Subs.off, Subs.scale, Subs.delay) : '';
     if (t !== Subs.last) { Subs.last = t; $('subs').innerHTML = esc(t); }
+  },
+  /* ---- AutoSync reference: the start of every cue of the file's own track, on the video clock. */
+  resetRef: function () { Subs.ref = []; Subs.evalN = 0; Subs.tried = {}; },
+  addRef: function (text, dur) {
+    var t = String(text || '').replace(/<[^>]+>/g, '').replace(/^\s+|\s+$/g, '');
+    if (!t || (dur && dur < 300) || /^[\[(♪#*].*[\])♪#*]$/.test(t)) return;   /* sound cues ([music]) aren't dialogue */
+    /* Only while the clock is trustworthy: not mid-seek, not right after one, not while buffering. */
+    if (Play.seekTarget >= 0 || Play.buffering || !Play.anchor || now() - Play.anchor.t > 1500 || now() - (Play.seekedAt || 0) < 2500) return;
+    var at = Play.clock();
+    if (Subs.ref.length && Math.abs(at - Subs.ref[Subs.ref.length - 1]) < 200) return;
+    Subs.ref.push(at);
+    if (Subs.ref.length - Subs.evalN >= 4) Subs.evaluate();
+  },
+  evaluate: function () {
+    if (!Subs.cues.length || Subs.ref.length < 8) return;
+    Subs.evalN = Subs.ref.length;
+    var fit = Core.syncFit(Subs.ref, Subs.cues);
+    if (fit && !fit.none) {
+      var moved = Math.abs(fit.offset - Subs.off) > 150 || fit.scale !== Subs.scale;
+      Subs.off = fit.offset; Subs.scale = fit.scale;
+      if (moved || !Subs.synced) {
+        var shown = Math.abs(fit.offset) >= 300 || fit.scale !== 1;
+        if (!Subs.synced && shown) UI.toast('Subtitles lined up with this file' + (fit.scale !== 1 ? ' (frame rate fixed)' : ' (' + (fit.offset > 0 ? '+' : '−') + (Math.abs(fit.offset) / 1000).toFixed(1) + ' s)'), 3500);
+        Subs.synced = true; Subs.last = null; Play.paintPicked();
+      }
+      return;
+    }
+    /* Plenty of reference and these subtitles fit none of it: they're for another cut. Try the others. */
+    if ((fit && fit.none) || (!fit && Subs.ref.length >= 40)) Subs.tryOthers();
+  },
+  tryOthers: function () {
+    if (Play.subTouched || !Play.online || Play.sub.k !== 'o' || Subs.trying) return;
+    Subs.tried[Play.sub.n] = true;
+    var next = -1;
+    for (var i = 0; i < Play.online.length; i++) if (!Subs.tried[i]) { next = i; break; }
+    if (next < 0) return;
+    Subs.trying = true; Subs.tried[next] = true;
+    var seq = Subs.seq;
+    Net.text(Play.online[next].url, function (txt) {
+      Subs.trying = false;
+      if (seq !== Subs.seq || Play.sub.k !== 'o') return;
+      var cues = Core.parseSubs(txt), fit = Core.syncFit(Subs.ref, cues);
+      if (fit && !fit.none) {
+        Play.sub = { k: 'o', n: next }; Subs.cues = cues; Subs.src = Play.online[next].url; Subs.off = fit.offset; Subs.scale = fit.scale; Subs.synced = true; Subs.last = null;
+        Subs.delay = Subs.savedDelay();
+        UI.toast('Switched to subtitles that match this file', 3500);
+        Play.paintKeys(); Play.paintPicked();
+      } else Subs.tryOthers();
+    }, function () { Subs.trying = false; Subs.tryOthers(); }, 15000);
+  },
+  /* ---- her own tweak, remembered per episode and subtitle file */
+  delayKey: function () { return (Play.video ? Play.video.id : (Play.meta && Play.meta.id)) + '|' + (Subs.src || ''); },
+  savedDelay: function () { return Store.get('sdel', {})[Subs.delayKey()] || 0; },
+  setDelay: function (ms) {
+    Subs.delay = Math.max(-30000, Math.min(30000, ms)); Subs.last = null;
+    var all = Store.get('sdel', {}), keys = [], k;
+    all[Subs.delayKey()] = Subs.delay;
+    for (k in all) if (all.hasOwnProperty(k)) keys.push(k);
+    if (keys.length > 200) delete all[keys[0]];
+    Store.set('sdel', all);
   }
 };
 
@@ -784,12 +861,6 @@ var Play = {
     Play.meta = meta; Play.video = video; Play.chain = chain; Play.ci = 0;
     Play.found = (opt && opt.found) || 0; Play.manual = !!(opt && opt.manual);
     Play.online = null; Subs.clear();
-    var sseq = Play.subSeq = (Play.subSeq || 0) + 1;
-    Subs.find(meta, video, function (list) {
-      if (sseq !== Play.subSeq) return;
-      Play.online = list;
-      if (Play.tracksReady) Play.autoSubs();
-    });
     var p = Store.progress(video ? video.id : meta.id);
     Play.resumeAt = opt && opt.resume !== false && p && p.pos > 30000 && p.dur && p.pos < p.dur * 0.92 ? p.pos : 0;
     Play.active = true;
@@ -804,7 +875,16 @@ var Play = {
     Play.B = AV.has() ? AV : H5;
     Play.pos = Play.resumeAt; Play.dur = 0; Play.firstTime = false; Play.paused = false; Play.ending = false; Play.seekTarget = -1; Play.reseeked = false;
     Play.audio = []; Play.text = []; Play.aIdx = -1; Play.tIdx = -1; $('subs').innerHTML = ''; Subs.last = '';
-    Play.sub = { k: 'off' }; Play.tracksReady = false; Subs.on = false; $('picked').className = 'hidden';
+    Play.sub = { k: 'off' }; Play.tracksReady = false; Subs.clear(); Subs.resetRef(); Subs.delay = 0; $('picked').className = 'hidden';
+    Play.anchor = { ms: Play.resumeAt, t: now() };
+    /* Subtitles for this exact file: each source is a different release, so each gets its own lookup. */
+    Play.online = null;
+    var sseq = Play.subSeq = (Play.subSeq || 0) + 1;
+    Subs.find(Play.meta, Play.video, x.s, function (list) {
+      if (sseq !== Play.subSeq) return;
+      Play.online = list;
+      if (Play.tracksReady) Play.autoSubs();
+    });
     $('paused').className = 'hidden';
     $('osdSrc').innerHTML = esc(Streams.summary(x) + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
     UI.loading((Play.resumeAt ? 'Resuming at ' + fmt(Play.resumeAt) : 'Starting') + '\n' + Streams.summary(x));
@@ -823,9 +903,24 @@ var Play = {
       buffering: function (on) { Play.onBuffering(on); },
       ended: function () { Play.onEnded(); },
       error: function (e) { Play.fail(e); },
-      subtitle: function (text) { if (Play.sub.k === 't') $('subs').innerHTML = esc(String(text || '').replace(/<[^>]+>/g, '')); }
+      /* Built-in subtitles: Samsung sends each line with how long it stays. Some TVs never send the
+         "clear", so it's cleared on time here. While online subtitles show, the file's own track is the
+         AutoSync reference instead. */
+      subtitle: function (text, dur) {
+        if (Play.sub.k === 'o') { Subs.addRef(text, +dur || 0); return; }
+        if (Play.sub.k !== 't') return;
+        clearTimeout(Play.tSubT);
+        $('subs').innerHTML = esc(String(text || '').replace(/<[^>]+>/g, ''));
+        if (+dur > 0) Play.tSubT = setTimeout(function () { $('subs').innerHTML = ''; }, Math.min(+dur, 15000));
+      }
     };
     try { Play.B.open(x.s.url, handlers); } catch (e) { Play.fail('open: ' + e); }
+  },
+  /* The video clock between Samsung's play-time reports (which come every half second or so). */
+  clock: function () {
+    var a = Play.anchor || { ms: Play.pos, t: now() };
+    if (Play.paused || Play.buffering || !Play.firstTime || Play.seekTarget >= 0) return a.ms;
+    return a.ms + Math.min(2000, now() - a.t);
   },
   pickTracks: function () {
     var tracks = Play.B.tracks(), i;
@@ -846,6 +941,18 @@ var Play = {
     for (var i = 0; i < Play.text.length; i++) if (Core.isEnglish(Core.trackLanguage(Play.text[i]))) { Play.setSub({ k: 't', i: i }); return; }
     if (Play.online && Play.online.length) Play.setSub({ k: 'o', n: 0 });
   },
+  /* The file's own track to time online subtitles against: English if there is one, else any that isn't
+     forced-only or commentary. -1 when the file has none. */
+  refTrack: function () {
+    var best = -1, bs = -1;
+    for (var i = 0; i < Play.text.length; i++) {
+      var info = JSON.stringify(Play.text[i].extra_info || Play.text[i]).toLowerCase(), sc = 1;
+      if (/forced|commentary|signs/.test(info)) continue;
+      if (Core.isEnglish(Core.trackLanguage(Play.text[i]))) sc += 2;
+      if (sc > bs) { bs = sc; best = i; }
+    }
+    return best;
+  },
   subOptions: function () {
     var out = [{ k: 'off' }], i;
     for (i = 0; i < Play.text.length; i++) out.push({ k: 't', i: i });
@@ -855,14 +962,17 @@ var Play = {
   subLabel: function (o) {
     if (!o || o.k === 'off') return 'Off';
     if (o.k === 't') { var l = Core.trackLanguage(Play.text[o.i]); return Core.isEnglish(l) ? 'English' : (l || 'Track ' + (o.i + 1)).toUpperCase(); }
-    return 'English (online' + (Play.online.length > 1 ? ' ' + (o.n + 1) : '') + ')';
+    return 'English (online' + (Play.online.length > 1 ? ' ' + (o.n + 1) : '') + (Subs.synced ? ', synced' : '') + ')';
   },
   setSub: function (o) {
     Play.sub = o; Subs.clear(); $('subs').innerHTML = ''; Subs.last = '';
+    clearTimeout(Play.tSubT);
     if (o.k === 't') { Play.B.selectTrack('TEXT', Play.text[o.i].index); Play.B.subsOff(false); }
     else {
-      Play.B.subsOff(true);
-      if (o.k === 'o') Subs.load(Play.online[o.n].url, function () { Play.paintKeys(); Play.paintPicked(); }, function () {
+      var ref = o.k === 'o' ? Play.refTrack() : -1;
+      if (ref >= 0) { Play.B.selectTrack('TEXT', Play.text[ref].index); Play.B.subsOff(false); } else Play.B.subsOff(true);
+      Subs.resetRef();
+      if (o.k === 'o') Subs.load(Play.online[o.n].url, function () { Subs.delay = Subs.savedDelay(); Play.paintKeys(); Play.paintPicked(); }, function () {
         if (Play.sub === o) { UI.toast('Couldn\'t load those subtitles'); var n = o.n + 1; if (Play.online[n]) Play.setSub({ k: 'o', n: n }); else Play.sub = { k: 'off' }; }
       });
     }
@@ -882,6 +992,7 @@ var Play = {
       if (ms < Play.resumeAt - 10000) { Play.B.seek(Play.resumeAt); return; }
     }
     Play.pos = ms;
+    Play.anchor = { ms: ms, t: now() };
     Subs.show(ms);
     if (!Play.dur) Play.dur = Play.B.duration();
     if (now() - Play.saveT > 15000) Play.save();
@@ -903,6 +1014,7 @@ var Play = {
   },
   onBuffering: function (on) {
     clearTimeout(Play.bufT);
+    Play.buffering = !!on; Play.anchor = { ms: Play.pos, t: now() };
     if (!on && Play.chain[Play.ci]) $('osdSrc').innerHTML = esc(Streams.summary(Play.chain[Play.ci]) + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
     if (on && Play.firstTime) {
       $('osdSrc').innerHTML = esc('Buffering…');
@@ -1055,12 +1167,34 @@ var Play = {
     var t = Play.subLabel(Play.sub);
     $('osdKeys').innerHTML = '&#9664; &#9654; skip 10s &nbsp; OK pause' +
       (Play.audio.length > 1 ? '<span class="key y"></span>Audio: ' + esc(a) : '') +
-      (Play.subOptions().length > 1 ? '<span class="key g"></span>Subtitles: ' + esc(t) : '') +
+      (Play.subOptions().length > 1 ? '<span class="key g"></span>Subtitles: ' + esc(t) + (Play.sub.k === 'o' ? ' &nbsp;&#9660; timing' : '') : '') +
       '<span class="key b"></span>Other source' + (Play.video ? '<span class="key r"></span>Next episode' : '');
   },
+  /* Nuvio's pause screen: "You're watching", the title (logo when there is one), episode, description. */
+  paintPaused: function () {
+    var m = Play.meta || {}, v = Play.video, h = '<div class="pz-tag"><span class="pz-icon"><i></i><i></i></span>Paused  ·  You\'re watching</div>';
+    h += '<div class="pz-title" id="pzTitle">' + esc(m.name || '') + '</div>';
+    var meta = [];
+    if (m.releaseInfo || m.year) meta.push(String(m.releaseInfo || m.year).slice(0, 4));
+    if (v) meta.push(epLabel(v.season, v.episode));
+    if (Play.dur) meta.push(fmt(Math.max(0, Play.dur - Play.pos)) + ' left');
+    h += '<div class="pz-meta">' + esc(meta.join('  ·  ')) + '</div>';
+    if (v && v.name) h += '<div class="pz-ep">' + esc(v.name) + '</div>';
+    var d = (v && (v.overview || v.description)) || m.description || '';
+    if (d) h += '<div class="pz-desc">' + esc(d) + '</div>';
+    $('pzInfo').innerHTML = h;
+    /* The title's logo when it loads, the name in text until then (or if it doesn't). */
+    if (m.logo) { var img = new Image(); img.className = 'pz-logo'; img.onload = function () { var t = $('pzTitle'); if (t && Play.paused) t.parentNode.replaceChild(img, t); }; img.src = m.logo; }
+    /* The "best source picked" card and the timing panel make way; the player's own clock stays. */
+    Play.pickedOn = false; Play.timingOn = false; $('picked').className = 'hidden';
+    $('paused').className = '';
+    clearTimeout(Play.pzT);
+    Play.pzT = setTimeout(function () { if (Play.paused) $('paused').className = 'info'; }, App.lite ? 0 : 60);
+  },
   togglePause: function () {
-    if (Play.paused) { Play.B.play(); Play.paused = false; $('paused').className = 'hidden'; Play.osd(); }
-    else { Play.B.pause(); Play.paused = true; $('paused').className = ''; Play.osd(true); Play.save(); Account.flush(); }
+    Play.anchor = { ms: Play.clock(), t: now() };
+    if (Play.paused) { Play.B.play(); Play.paused = false; clearTimeout(Play.pzT); $('paused').className = 'hidden'; Play.osd(); }
+    else { Play.B.pause(); Play.paused = true; Play.paintPaused(); Play.osd(true); Play.save(); Account.flush(); }
     Remote.publish();
   },
   /* Presses add up, and one seek runs after a short pause: fewer seeks, less stutter. */
@@ -1074,6 +1208,7 @@ var Play = {
     clearTimeout(Play.seekT);
     Play.seekT = setTimeout(function () {
       var target = Play.seekTarget; Play.seekTarget = -1; Play.pos = target;
+      Play.seekedAt = now(); Play.anchor = { ms: target, t: now() };
       Play.B.seek(target); Play.osd();
     }, 800);
   },
@@ -1104,6 +1239,11 @@ var Play = {
       if (k === KEY.ENTER) { Play.playNext(); return; }
       if (k === KEY.BACK || k === KEY.ESC || k === KEY.BKSP) { if (Play.ending) { Play.close(); App.focusScreen(App.top()); } else { Play.hideUpNext(); Play.upHidden = true; } return; }
     }
+    if (Play.timingOn) {
+      if (k === KEY.LEFT) { Play.timing(-250); return; }
+      if (k === KEY.RIGHT) { Play.timing(250); return; }
+      if (k === KEY.ENTER || k === KEY.BACK || k === KEY.ESC || k === KEY.BKSP || k === KEY.UP || k === KEY.DOWN) { Play.timingDone(); return; }
+    }
     if (k === KEY.BACK || k === KEY.ESC || k === KEY.BKSP || k === KEY.STOP) { Play.close(); App.focusScreen(App.top()); return; }
     if (!Play.firstTime) return;
     if (k === KEY.ENTER || k === KEY.PLAYPAUSE) Play.togglePause();
@@ -1115,15 +1255,41 @@ var Play = {
     else if (k === KEY.GREEN) Play.cycleSubs();
     else if (k === KEY.BLUE) Play.otherSource();
     else if (k === KEY.RED || k === KEY.CHUP) { if (Play.video && Core.nextEpisode(Play.meta, Play.video.season, Play.video.episode)) { Play.upNext = null; Play.playNext(); } }
+    else if (k === KEY.DOWN && Play.sub.k !== 'off') Play.timing(0);
     else Play.osd();
-  }
+  },
+  /* Subtitle timing: Down opens it, Left/Right move the subtitles 0.25 s, OK or Back closes. */
+  timing: function (by) {
+    if (Play.sub.k === 't') { UI.toast('These subtitles are part of the file, so they\'re already timed to it', 3500); return; }
+    if (by) Subs.setDelay(Subs.delay + by);
+    Play.timingOn = true; clearTimeout(Play.timingT);
+    var d = Subs.delay, auto = Subs.synced ? 'AutoSync ' + (Subs.off >= 0 ? '+' : '−') + (Math.abs(Subs.off) / 1000).toFixed(1) + ' s' + (Subs.scale !== 1 ? ', frame rate fixed' : '') + '  ·  ' : '';
+    $('picked').innerHTML = '<b>Subtitle timing: ' + (d === 0 ? 'as is' : (d > 0 ? 'later ' : 'earlier ') + (Math.abs(d) / 1000).toFixed(2) + ' s') + '</b><br>' + esc(auto) + '&#9664; earlier &nbsp; &#9654; later &nbsp; OK done';
+    $('picked').className = 'timing';
+    Play.timingT = setTimeout(Play.timingDone, 7000);
+  },
+  timingDone: function () { Play.timingOn = false; clearTimeout(Play.timingT); $('picked').className = 'hidden'; },
 };
 
 /* ---------------------------------------------------------------- search */
 var Search = {
   keys: 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890'.split('').concat(['SPACE', 'DELETE', 'CLEAR']), f: 0, q: '', COLS: 12, zone: 'keys', rows: null, timer: null, seq: 0,
   init: function () { Search.rows = new Rows('sRows', null); },
-  open: function () { Search.zone = 'keys'; Search.paint(); Search.rows.paint(false); },
+  open: function () { Search.zone = 'keys'; Search.paint(); Search.rows.paint(false); Search.phoneQr(); },
+  /* Scan with the phone camera and type there: the letters show up here as she types. */
+  phoneQr: function () {
+    if (!Remote.on()) { $('sPhone').innerHTML = ''; return; }
+    if (Search.qrDone) return;
+    Search.qrDone = true;
+    $('sPhone').innerHTML = SignIn.qr(Remote.link() + '&type=1', 5) + '<b>Type on your phone</b><br>Scan this with the phone camera, then type. It shows up here.';
+  },
+  /* From the phone remote: the whole text so far. */
+  fromPhone: function (q) {
+    if (App.top() !== 'search') { if (Play.active) return; App.goTab('search'); }
+    Search.q = String(q || '').toUpperCase().slice(0, 60);
+    $('sPhone').className = 'live';
+    Search.paint(); Search.type();
+  },
   paint: function () {
     $('sQuery').innerHTML = esc(Search.q);
     var h = '';

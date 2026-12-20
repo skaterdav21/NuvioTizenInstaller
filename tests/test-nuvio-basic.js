@@ -64,6 +64,31 @@ t("progress rows from the Nuvio account", () => {
   assert.deepStrictEqual(Core.pushRow("tt9", "movie", null, null, 5, 6000000, 1).season, null);
 });
 
+t("subtitles: asked for by file, and AutoSync against the file's own track", () => {
+  assert.strictEqual(Core.subsExtra({ behaviorHints: { videoHash: "8e245d9679d31e12", videoSize: 1234, filename: "Show S01E02 1080p.mkv" } }), "videoHash=8e245d9679d31e12&videoSize=1234&filename=Show%20S01E02%201080p.mkv");
+  assert.strictEqual(Core.subsExtra({ behaviorHints: { bingeGroup: "x" } }), "");
+  const cues = []; let at = 5000;
+  for (let i = 0; i < 600; i++) { const d = 1500 + ((i * 7919) % 2500); cues.push({ s: at, e: at + d, t: "line " + i }); at += d + 300 + ((i * 104729) % 4000); }
+  const ref = (scale, off, n, skip) => { const r = []; for (let i = 0; i < cues.length && r.length < n; i++) { if (i % skip === 0) continue; r.push(cues[i].s * scale + off + ((i * 31) % 120) - 60); } return r; };
+  let f = Core.syncFit(ref(1, 1700, 12, 5), cues);
+  assert.ok(f && f.scale === 1 && Math.abs(f.offset - 1700) <= 80, "plain shift after 12 lines: " + JSON.stringify(f));
+  f = Core.syncFit(ref(1, -3200, 30, 3), cues);
+  assert.ok(f && Math.abs(f.offset + 3200) <= 80, "subtitles early: " + JSON.stringify(f));
+  f = Core.syncFit(ref(25 / 23.976, 900, 300, 4), cues);
+  assert.ok(f && Math.abs(f.scale - 25 / 23.976) < 1e-9 && Math.abs(f.offset - 900) <= 80, "25 vs 23.976 fps found: " + JSON.stringify(f));
+  assert.strictEqual(Core.syncFit(ref(1, 500, 5, 9), cues), null, "too little reference: wait");
+  // A reference from a different cut: lines spaced unlike any of these subtitles.
+  const other = []; for (let i = 0; i < 60; i++) other.push(1000 + i * 61000);
+  const o = Core.syncFit(other, cues);
+  assert.ok(o === null || o.none, "no fit for another cut: " + JSON.stringify(o));
+  // Showing: video time -> cue time with shift, stretch and her delay.
+  const c = [{ s: 10000, e: 12000, t: "hi" }];
+  assert.strictEqual(Core.cueAtSynced(c, 11500, 1500, 1, 0), "hi");
+  assert.strictEqual(Core.cueAtSynced(c, 11000, 1500, 1, 0), "", "not yet");
+  assert.strictEqual(Core.cueAtSynced(c, 10900, 0, 1, 1000), "", "her delay pushes it later");
+  assert.strictEqual(Core.cueAtSynced(c, 10427 + 500, 0, 25 / 23.976, 0), "hi", "stretched");
+});
+
 t("phone and Siri commands", () => {
   const c = Core.sayCommand;
   assert.deepStrictEqual(c("Continue"), { t: "continue" });
@@ -109,6 +134,14 @@ t("next episode", () => {
 
 // ---------------------------------------------------------------- ranking
 const S = (name, title, extra = {}) => ({ name, title, url: "http://x/" + encodeURIComponent(title), ...extra });
+t("sources that carry their own subtitles get a nudge", () => {
+  const r = Core.rank([
+    S("[RD+] Torrentio\n1080p", "Movie.2024.1080p.BluRay.x264-GROUP\n\uD83D\uDCBE 4.0 GB"),
+    S("[RD+] Torrentio\n1080p", "Movie.2024.1080p.AMZN.WEB-DL.DDP5.1.H.264-FLUX\n\uD83D\uDCBE 4.0 GB")
+  ], { maxRes: 1080, lang: "en" });
+  assert.ok(/AMZN/.test(r[0].s.title));
+});
+
 t("big files and remuxes rank below a normal 1080p", () => {
   const r = Core.rank([
     S("[RD+] Torrentio\n1080p", "Movie.2024.1080p.BluRay.REMUX.AVC.DTS-HD.MA-FGT\n\uD83D\uDCBE 32 GB"),

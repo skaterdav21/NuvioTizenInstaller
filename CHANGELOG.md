@@ -1,3 +1,15 @@
+## 1.21.0
+
+- **Nuvio Basic 2.2: subtitles done the way Nuvio does them.** It installs itself on the TV within a few hours; no TV Setup run needed.
+  - **Subtitles for the exact file.** Basic now asks OpenSubtitles using the file's name, size and hash, like Nuvio does, so subtitles made for that copy come first. Each source gets its own lookup, so switching to another source gets matching subtitles too.
+  - **On time to within a tenth of a second.** Samsung only reports the play time every half second or so, and subtitles used to wait for that report, so they showed up late and uneven. They now run on their own smooth clock.
+  - **AutoSync.** When the file has its own subtitle track in any language, Basic uses its timing to line up the downloaded English subtitles. It fixes a constant offset and the 25 vs 23.976 fps drift. If a downloaded file doesn't match at all, it tries the other candidates and switches to one that fits.
+  - **Fix the timing yourself.** Press Down during playback, then Left or Right moves subtitles by a quarter second. The setting is kept for that episode. The phone remote has "Subs earlier", "Subs later" and CC buttons.
+  - Built-in subtitles now clear on time on TVs that never sent the "clear".
+  - Sources that come with their own English subtitles (streaming-service WEB-DLs, "ESub" releases) get a small boost, since those are always in sync.
+- **Nuvio-style pause screen.** The picture dims from the left, with "You're watching", the title (its logo when there is one), episode, time left and description. It replaces the "II".
+- **Type on your phone in Search.** Search shows a QR code. Scan it with the phone camera and what you type shows up on the TV.
+
 ## 1.20.0
 
 - **Nuvio Basic 2.1 updates itself.** Every release now publishes the app as one file. Basic checks for it in the background (30 seconds after opening, then every 6 hours), downloads and checks it, and switches over the next time it opens or comes back to the front with nothing playing. No TV Setup run needed. If a downloaded version fails to start twice, it goes back to the one TV Setup installed, and Settings has a "go back" option too. This is the last update that needs TV Setup; addon or account changes still do.

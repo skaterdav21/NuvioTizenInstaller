@@ -146,6 +146,10 @@ var Core = (function () {
       if (lang === 'foreign') { sc -= 300; why.push('not English'); }
       else if (lang === 'en') sc += 10;
     }
+    /* Files with their own English subtitles never drift: streaming-service WEB-DLs nearly always carry
+       them, and some names say so. A small nudge, not enough to beat a better resolution or language. */
+    if (/\b(e-?subs?|eng[ .-]?subs?|msubs?|multi[ .-]?subs?)\b/i.test(t)) { sc += 8; why.push('has subtitles'); }
+    else if (/\b(AMZN|NF|DSNP|ATVP|HMAX|MAX|HULU|PCOK|PMTP|iT)\b[ .-]*WEB[ .-]?(DL|Rip)?\b/i.test(t) || /\bWEB[ .-]?DL\b/i.test(t)) sc += 5;
     if (/\b(DV|DoVi|Dolby[ .]?Vision)\b/i.test(t) && !/\bHDR(10\+?)?\b/i.test(t)) sc -= 60;
     if (/\b(cam|camrip|hdcam|telesync|hdts)\b/i.test(t)) { sc -= 300; why.push('cam'); }
     /* Older TVs on Wi-Fi start big files slowly: a normal-size 1080p beats a 30 GB remux. */
@@ -286,6 +290,93 @@ var Core = (function () {
     return hit;
   }
 
+  /* ------------------------------------------------------------ subtitles like Nuvio does them
+   * 1. Ask the subtitles addon for the exact file (hash, size, file name), so OpenSubtitles returns
+   *    subtitles made for this release first.
+   * 2. AutoSync: when the file has its own subtitle track (any language), its cue times are a reference.
+   *    Find the shift (and the 25 vs 23.976 fps stretch) that lines the downloaded subtitles up with it. */
+  function subsExtra(s) {
+    var b = (s && s.behaviorHints) || {}, out = [];
+    if (b.videoHash) out.push('videoHash=' + encodeURIComponent(b.videoHash));
+    if (b.videoSize) out.push('videoSize=' + encodeURIComponent(b.videoSize));
+    if (b.filename) out.push('filename=' + encodeURIComponent(b.filename));
+    return out.join('&');
+  }
+
+  /* Frame-rate mixups are the usual cause of subtitles drifting: same cues, stretched. */
+  var SCALES = [1, 25 / 23.976, 23.976 / 25, 24 / 23.976, 23.976 / 24, 25 / 24, 24 / 25];
+
+  /* Best shift for one stretch: every reference start votes for every cue start near it (100 ms bins,
+     smoothed), then the winner is refined to the median of the votes close to it. */
+  function bestShift(ref, starts, maxShift) {
+    var bins = {}, i, lo = 0, k, key;
+    for (i = 0; i < ref.length; i++) {
+      while (lo < starts.length && starts[lo] < ref[i] - maxShift) lo++;
+      for (k = lo; k < starts.length && starts[k] <= ref[i] + maxShift; k++) {
+        key = Math.round((ref[i] - starts[k]) / 100);
+        bins[key] = (bins[key] || 0) + 1;
+      }
+    }
+    var best = null, bv = -1, second = -1, sk;
+    for (sk in bins) if (bins.hasOwnProperty(sk)) {
+      var b = +sk, v = (bins[b - 2] || 0) * 0.5 + (bins[b - 1] || 0) + bins[b] * 1.5 + (bins[b + 1] || 0) + (bins[b + 2] || 0) * 0.5;
+      if (v > bv) { if (best !== null && Math.abs(best - b) > 15) second = Math.max(second, bv); bv = v; best = b; }
+      else if (Math.abs(best - b) > 15 && v > second) second = v;
+    }
+    if (best === null) return null;
+    var near = [];
+    lo = 0;
+    for (i = 0; i < ref.length; i++) {
+      while (lo < starts.length && starts[lo] < ref[i] - maxShift) lo++;
+      for (k = lo; k < starts.length && starts[k] <= ref[i] + maxShift; k++) { var d = ref[i] - starts[k]; if (Math.abs(d - best * 100) <= 300) near.push(d); }
+    }
+    near.sort(function (a, b) { return a - b; });
+    return { shift: near.length ? near[near.length >> 1] : best * 100, votes: bv, second: second };
+  }
+
+  /* How many reference starts have a cue start within 400 ms once shifted. */
+  function countFits(ref, starts, shift) {
+    var n = 0, k = 0;
+    for (var i = 0; i < ref.length; i++) {
+      var want = ref[i] - shift;
+      while (k < starts.length && starts[k] < want - 400) k++;
+      if (k < starts.length && Math.abs(starts[k] - want) <= 400) n++;
+    }
+    return n;
+  }
+
+  /* ref: start times (ms, video clock) of the file's own subtitle cues seen so far. cues: the downloaded
+     subtitles. Returns {offset, scale, fits, of} (video time = cue time * scale + offset), or
+     {none: true} when there's enough reference and nothing fits, or null when it can't tell yet. */
+  function syncFit(ref, cues, opts) {
+    opts = opts || {};
+    var maxShift = opts.maxShift || 20000, minRef = opts.minRef || 8, i, s;
+    if (!ref || ref.length < minRef || !cues || !cues.length) return null;
+    var r = ref.slice().sort(function (a, b) { return a - b; });
+    var top = null;
+    for (s = 0; s < SCALES.length; s++) {
+      /* Stretches only show over a long stretch of the film. */
+      if (SCALES[s] !== 1 && r[r.length - 1] - r[0] < 600000) continue;
+      var starts = [];
+      for (i = 0; i < cues.length; i++) starts.push(cues[i].s * SCALES[s]);
+      var b = bestShift(r, starts, maxShift);
+      if (!b) continue;
+      var fits = countFits(r, starts, b.shift);
+      /* A different stretch has to clearly win over the plain one. */
+      if (!top || fits > top.fits * (SCALES[s] === 1 ? 1 : 1.15)) top = { offset: Math.round(b.shift), scale: SCALES[s], fits: fits, of: r.length, votes: b.votes, second: b.second };
+    }
+    if (!top) return null;
+    var ratio = top.fits / top.of;
+    if (ratio >= 0.45 && top.fits >= Math.min(minRef, 6) && top.votes >= top.second * 1.5) return top;
+    if (r.length >= 25 && ratio < 0.25) return { none: true, fits: top.fits, of: top.of };
+    return null;
+  }
+
+  /* Text showing at video time ms with a shift, stretch and the viewer's own delay applied. */
+  function cueAtSynced(cues, ms, offset, scale, delay) {
+    return cueAt(cues, (ms - (offset || 0) - (delay || 0)) / (scale || 1));
+  }
+
   function isEnglish(l) { l = String(l || '').toLowerCase(); return l === 'eng' || l === 'en' || l === 'english' || l === 'en-us' || l === 'en-gb'; }
 
   /* true when version a is newer than b ("1.2.0" vs "1.1.0") */
@@ -400,7 +491,7 @@ var Core = (function () {
   return {
     progressKey: progressKey, parseProgressRows: parseProgressRows, cwFromProgress: cwFromProgress, pushRow: pushRow, finished: finished,
     sayCommand: sayCommand, bestMatch: bestMatch, msOf: msOf,
-    parseSubs: parseSubs, cueAt: cueAt, isEnglish: isEnglish, newer: newer,
+    parseSubs: parseSubs, cueAt: cueAt, isEnglish: isEnglish, newer: newer, subsExtra: subsExtra, syncFit: syncFit, cueAtSynced: cueAtSynced,
     text: text, language: language, resolution: resolution, sizeGb: sizeGb, sizeOf: sizeOf, episodeTags: episodeTags,
     matchesEpisode: matchesEpisode, cacheState: cacheState, releaseGroup: releaseGroup, rate: rate, rank: rank,
     autoPick: autoPick, episodes: episodes, nextEpisode: nextEpisode, parseVideoId: parseVideoId,
