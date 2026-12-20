@@ -62,6 +62,9 @@ jobs:
           node --check nodejs-project/orsay/nuvio_lite/app.js
           node --check nodejs-project/tizen/nuvio_basic/app.js
           node --check nodejs-project/tizen/nuvio_basic/core.js
+          node --check nodejs-project/tizen/nuvio_basic/account.js
+          node --check nodejs-project/tizen/nuvio_basic/boot.js
+          node --input-type=module --check < remote/tv-remote-worker.js
           node --input-type=module --check < orsay/relay-worker.js
 
       - name: Tests (mock Android TV, LG TV, ADB)
@@ -164,6 +167,8 @@ jobs:
           cp out/*-aligned-signed.apk "dist/TVSetup-${{ steps.ver.outputs.version }}.apk"
           NB=$(grep -oP 'const VERSION = "\K[0-9.]+' nodejs-project/src/platforms/nuvio-basic.js)
           echo "{\"app\":\"Nuvio Basic\",\"version\":\"$NB\"}" > "dist/nuvio-basic-$NB.json"
+          # Nuvio Basic updates itself on the TV from this file (see tizen/nuvio_basic/boot.js).
+          node -e "require('./nodejs-project/src/platforms/nuvio-basic').writeBundle('dist/nuvio-basic-bundle.json')"
           rm -f "$RUNNER_TEMP/signing.jks"
 
       - uses: actions/upload-artifact@v4

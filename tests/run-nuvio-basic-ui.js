@@ -47,9 +47,14 @@ function routes(u) {
   if (/^\/subs\/subtitles\//.test(u)) return { subtitles: [{ id: "1", lang: "spa", url: `${base}/srt/es.srt` }, { id: "2", lang: "eng", url: `${base}/srt/en.srt` }] };
   if (u === "/meta/series/tt2.json") return { meta: { id: "tt2", type: "series", name: "Other Show", poster: img("p11.jpg"), background: img("bg1.jpg"), description: "Another one.",
     videos: [1, 2].map((e) => ({ id: `tt2:1:${e}`, season: 1, episode: e, name: ["Pilot", "Second"][e - 1], released: "2022-01-0" + e + "T00:00:00.000Z" })) } };
-  if (u === "/gh/latest") return { tag_name: "v99.0.0", assets: [{ name: "TVSetup-99.0.0.apk" }, { name: "nuvio-basic-9.9.9.json" }] };
+  if (u === "/gh/latest") return release;
+  if (u === "/bundle.json") return selfUpdate;
   return null;
 }
+
+// Self-update mocks: first a release without the bundle (the old "run TV Setup" notice), later one with it.
+let release = { tag_name: "v99.0.0", assets: [{ name: "TVSetup-99.0.0.apk" }, { name: "nuvio-basic-9.9.9.json" }] };
+let selfUpdate = null;
 
 // Nuvio account and phone remote mocks.
 const acct = { polls: 0, pushes: [], watched: [], states: [], mailbox: { n: 0, cmd: null, at: 0 }, waiting: [], approved: false };
@@ -296,6 +301,32 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   console.log("ok phone page gets Continue Watching from the TV");
 
   assert.deepStrictEqual(errors, [], "no script errors: " + errors.join("\n"));
+
+  // ---- Self-update: a newer release with the bundle is downloaded, checked, kept, and runs after a restart.
+  selfUpdate = { ...basic.bundle(), version: "9.9.10" };
+  release = { tag_name: "v99.0.1", assets: [{ name: "nuvio-basic-9.9.10.json" }, { name: "nuvio-basic-bundle.json", browser_download_url: `${base}/bundle.json` }] };
+  await page.evaluate(() => Update.check());
+  await waitFor(() => page.evaluate(() => Update.ready === "9.9.10"), 15000);
+  console.log("ok downloaded Nuvio Basic 9.9.10 in the background");
+  await page.reload();
+  await page.waitForSelector("#homeRowsc0_0.focus", { timeout: 20000 });
+  const v1 = await page.evaluate(() => ({ b: Boot.fromBundle, v: CFG.version, i: CFG.installedVersion, rows: document.querySelectorAll("#homeRows .row").length }));
+  assert.deepStrictEqual([v1.b, v1.v, v1.i], [true, "9.9.10", basic.VERSION], "runs the downloaded copy: " + JSON.stringify(v1));
+  assert.ok(v1.rows >= 2, "home works on the downloaded copy");
+  await page.waitForTimeout(900);
+  assert.ok(await page.evaluate(() => document.getElementById("heroLogo").textContent.length > 0), "hero filled in");
+  await shot("17-after-self-update");
+  console.log("ok running the downloaded copy:", JSON.stringify(v1));
+  assert.deepStrictEqual(errors, [], "no script errors after the update: " + errors.join("\n"));
+
+  // ---- A broken download can't brick it: two failed starts, then back to the installed copy.
+  await page.evaluate((b) => { localStorage.setItem("nb.bundle", JSON.stringify(b)); localStorage.removeItem("nb.boot"); },
+    { ...basic.bundle(), version: "9.9.11", files: { ...basic.bundle().files, "app.js": "throw new Error('broken on purpose'); var padding = 1;" } });
+  for (let i = 0; i < 3; i++) { await page.reload(); await page.waitForTimeout(1200); }
+  await page.waitForSelector("#homeRowsc0_0.focus", { timeout: 20000 });
+  const v2 = await page.evaluate(() => ({ b: Boot.fromBundle, v: CFG.version, bad: JSON.parse(localStorage.getItem("nb.boot")).bad }));
+  assert.deepStrictEqual([v2.b, v2.v, v2.bad], [false, basic.VERSION, "9.9.11"], "fell back to the installed copy: " + JSON.stringify(v2));
+  console.log("ok broken download skipped after two failed starts");
   console.log(`\nNuvio Basic UI: all checks passed, screenshots in ${OUT}`);
   await browser.close(); server.close();
 })().catch((e) => { console.error(e); process.exit(1); });

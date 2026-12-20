@@ -99,7 +99,8 @@ var Account = {
       Store.set('sess', Account.s);
     }
     Account.profiles = Store.get('profiles', []);
-    if (Account.on()) { setTimeout(function () { Account.pull(); Account.loadProfiles(); }, 1500); }
+    /* Let the home rows load and settle first; on an older TV the first seconds are the busiest. */
+    if (Account.on()) { setTimeout(function () { Account.pull(); }, 2500); setTimeout(Account.loadProfiles, 9000); }
     setInterval(function () { if (Account.on() && !document.hidden && !Play.active) Account.pull(); }, 5 * 60000);
   },
 
@@ -219,14 +220,15 @@ var Account = {
     }
     out.sort(function (a, b) { return (b.t || 0) - (a.t || 0); });
     Store.set('cw', out.slice(0, 30));
-    Account.enrich();
     if (changed) Home.refreshCw();
+    setTimeout(Account.enrich, 1500);
   },
   /* Fill in names, and for finished episodes the next one, from the show's own episode list. */
   enrich: function () {
-    var list = Store.cw(), i;
+    var list = Store.cw(), i, n = 0;
     for (i = 0; i < list.length; i++) (function (e) {
       if (e.name && !e.finished) return;
+      if (++n > 12) return;
       Meta.get(e.type, e.id, function (m) {
         if (!m) return;
         var all = Store.cw(), k, hit = null;

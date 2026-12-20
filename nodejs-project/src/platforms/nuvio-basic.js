@@ -12,6 +12,7 @@
 "use strict";
 
 const crypto = require("node:crypto");
+const fs = require("node:fs");
 const fsp = require("node:fs/promises");
 const os = require("node:os");
 const path = require("node:path");
@@ -19,7 +20,7 @@ const JSZip = require("jszip");
 
 const APP_DIR = path.join(__dirname, "..", "..", "tizen", "nuvio_basic");
 const APP_IDS = ["NuvBasic01.NuvioBasic", "NuvBasic01"];
-const VERSION = "2.0.0";
+const VERSION = "2.1.0";
 const NUVIO_URL = "https://api.nuvio.tv";
 // Public (anon) key of Nuvio's backend, the same one Nuvio's own apps ship. Row-level security does the rest.
 const NUVIO_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI";
@@ -253,4 +254,20 @@ async function build(cfgInput, outDir) {
   return { path: out, config: conf, addons: conf.streamAddons.length };
 }
 
-module.exports = { init, getConfig, setConfig, build, normalize, cleanAddons, extras, debridFrom, cometConfig, nuvioLogin, nuvioLogout, APP_IDS, VERSION, APP_DIR, REMOTE_URL };
+// The self-update file each release publishes (nuvio-basic-bundle.json): the app's scripts, styles and
+// screen layout in one JSON file. boot.js on the TV downloads it, checks it and runs it from the next start.
+// config.js, images and config.xml are not in it; those still come with an install from TV Setup.
+const BUNDLE_API = 1;
+const BUNDLE_FILES = ["core.js", "qrcode.js", "account.js", "app.js"];
+function bundle() {
+  const read = (f) => fs.readFileSync(path.join(APP_DIR, f), "utf8");
+  const page = read("index.html");
+  const body = /<body>([\s\S]*)<\/body>/.exec(page);
+  if (!body) throw new Error("index.html has no <body>");
+  const files = {};
+  for (const f of BUNDLE_FILES) files[f] = read(f);
+  return { app: "Nuvio Basic", version: VERSION, api: BUNDLE_API, css: read("style.css"), html: body[1].trim(), files };
+}
+function writeBundle(file) { fs.writeFileSync(file, JSON.stringify(bundle())); return file; }
+
+module.exports = { init, bundle, writeBundle, BUNDLE_FILES, getConfig, setConfig, build, normalize, cleanAddons, extras, debridFrom, cometConfig, nuvioLogin, nuvioLogout, APP_IDS, VERSION, APP_DIR, REMOTE_URL };

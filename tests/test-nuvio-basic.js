@@ -246,7 +246,14 @@ t("cache markers", () => {
   assert.strictEqual(appEl.getAttribute("required_version"), "3.0", "installs on 2017 (Tizen 3) TVs too");
   for (const f of ["account.js", "qrcode.js", "wordmark.png"]) assert.ok(zip.files[f], `${f} in the WGT`);
   const html = await zip.files["index.html"].async("string");
-  assert.ok(html.indexOf("account.js") > html.indexOf("core.js") && html.indexOf("account.js") < html.indexOf("app.js"), "account.js loads between core.js and app.js");
+  assert.ok(zip.files["boot.js"] && html.indexOf("config.js") < html.indexOf("boot.js") && !/src="app\.js"/.test(html), "boot.js loads the app after config.js");
+  // The self-update file: complete, the same version, and its scripts compile.
+  const bun = basic.bundle();
+  assert.strictEqual(bun.version, basic.VERSION);
+  for (const f of basic.BUNDLE_FILES) { assert.ok(bun.files[f].length > 100, f); new Function(bun.files[f]); }
+  assert.ok(/id="homeRows"/.test(bun.html) && !/<script/.test(bun.html.replace(/<script src="\$WEBAPIS[^>]*><\/script>/, "")), "layout without script tags");
+  const bootJs = await zip.files["boot.js"].async("string");
+  assert.ok(bootJs.indexOf("'core.js', 'qrcode.js', 'account.js', 'app.js'") > 0 && basic.BUNDLE_FILES.join() === "core.js,qrcode.js,account.js,app.js", "loader and bundle list the same files");
   assert.strictEqual(CFG.nuvio.url, "https://api.nuvio.tv");
   assert.ok(!CFG.nuvio.refresh, "not signed in: no session in the app");
   assert.ok(/^https:\/\/.+workers\.dev$/.test(CFG.remote.url) && /^[a-z0-9]{12}$/.test(CFG.remote.room), "phone remote configured");

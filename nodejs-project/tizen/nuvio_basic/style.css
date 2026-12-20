@@ -193,3 +193,7 @@ html.lite .row.dim { opacity: 1; }
 .si-code { font-size: 44px; font-weight: 800; letter-spacing: 3px; color: #fff; margin: 10px 0 30px; word-break: break-all; }
 .si-wait { color: #a78bfa; }
 .si-msg { font-size: 34px; line-height: 52px; color: #ddd; margin-top: 120px; }
+
+/* The backdrop, its shading and the top bar each get their own GPU layer: changing the backdrop then
+   repaints only the picture, not the big gradients on top of it. */
+#heroImg, #hero .shade, #topbar, #dBg, #detail .shade { -webkit-transform: translateZ(0); transform: translateZ(0); }

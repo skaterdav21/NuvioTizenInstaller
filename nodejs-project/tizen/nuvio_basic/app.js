@@ -30,11 +30,20 @@ function fmt(ms) {
 }
 function hostOf(u) { return (String(u).match(/^https?:\/\/([^\/]+)/) || [])[1] || 'addon'; }
 function epLabel(season, episode) { return 'S' + season + ' E' + episode; }
+/* Cinemeta's images come from metahub in several sizes. Cards are 200 px wide, so older TVs get the small
+   poster (a quarter of the pixels to decode) and a medium backdrop. */
+function posterUrl(u) { return App.lite ? String(u || '').replace(/(images\.metahub\.space\/poster\/)(medium|large)\//, '$1small/') : u; }
+function backdropUrl(u) { return String(u || '').replace(/(images\.metahub\.space\/background\/)large\//, '$1medium/'); }
 
 /* ---------------------------------------------------------------- storage */
 var Store = {
-  get: function (k, d) { try { var v = localStorage.getItem('nb.' + k); return v == null ? d : JSON.parse(v); } catch (e) { return d; } },
-  set: function (k, v) { try { localStorage.setItem('nb.' + k, JSON.stringify(v)); } catch (e) {} },
+  /* Continue Watching and title info are read on every redraw: parse them once, keep them in memory. */
+  hot: { cw: 1, mc: 1, ls: 1, hidden: 1 }, cache: {},
+  get: function (k, d) {
+    if (Store.hot[k] && Store.cache.hasOwnProperty(k)) return Store.cache[k];
+    try { var v = localStorage.getItem('nb.' + k); v = v == null ? d : JSON.parse(v); if (Store.hot[k] && v !== d) Store.cache[k] = v; return v; } catch (e) { return d; }
+  },
+  set: function (k, v) { if (Store.hot[k]) Store.cache[k] = v; try { localStorage.setItem('nb.' + k, JSON.stringify(v)); } catch (e) {} },
   prefs: function () {
     var p = Store.get('prefs', {});
     return { maxRes: p.maxRes || CFG.maxRes || 1080, lang: p.lang || CFG.lang || 'en', autoNext: p.autoNext !== undefined ? p.autoNext : CFG.autoNext !== false };
@@ -184,47 +193,79 @@ Rows.prototype.set = function (rows, keepPos) {
   if (this.r < 0) this.r = 0;
   this.render();
 };
-Rows.prototype.render = function () {
-  var h = '', r, k;
-  for (r = 0; r < this.rows.length; r++) {
-    var row = this.rows[r];
-    h += '<div class="row" id="' + this.pfx + 'r' + r + '" style="top:' + (r * this.RH) + 'px"><div class="rt">' + esc(row.title) + '</div><div class="track" id="' + this.pfx + 't' + r + '">';
-    for (k = 0; k < row.items.length; k++) {
-      var it = row.items[k], extra = '';
-      if (it._cw) {
-        var cw = it._cw;
-        if (cw.season != null) extra += '<div class="badge' + (cw.upNext ? ' nx' : '') + '">' + (cw.upNext ? 'Next: ' : '') + esc(epLabel(cw.season, cw.episode)) + '</div>';
-        if (cw.dur && cw.pos) extra += '<div class="pb"><i style="width:' + Math.min(100, Math.round(cw.pos / cw.dur * 100)) + '%"></i></div>';
-      }
-      h += '<div class="card" id="' + this.pfx + 'c' + r + '_' + k + '" style="left:' + (k * this.CW) + 'px"><div class="ct">' + esc(it.name) + '</div>' + extra + '</div>';
-    }
-    h += '</div></div>';
+/* What a row looks like, as a string: rows whose key didn't change keep their DOM and their loaded
+   posters. Redrawing Continue Watching after a sync used to rebuild (and re-decode) every row. */
+Rows.prototype.keyOf = function (row) {
+  var s = row.title, k;
+  for (k = 0; k < row.items.length; k++) {
+    var it = row.items[k], cw = it._cw;
+    s += '|' + it.id + (cw ? ':' + it.name + ':' + cw.season + ':' + cw.episode + ':' + (cw.upNext ? 1 : 0) + ':' + (cw.dur ? Math.round(cw.pos / cw.dur * 100) : 0) + ':' + it.poster : '');
   }
-  this.inner.innerHTML = h; this.last = null;
+  return s;
+};
+Rows.prototype.build = function (row, r) {
+  var h = '<div class="row" id="' + this.pfx + 'r' + r + '"><div class="rt">' + esc(row.title) + '</div><div class="track" id="' + this.pfx + 't' + r + '">', k;
+  for (k = 0; k < row.items.length; k++) {
+    var it = row.items[k], extra = '';
+    if (it._cw) {
+      var cw = it._cw;
+      if (cw.season != null) extra += '<div class="badge' + (cw.upNext ? ' nx' : '') + '">' + (cw.upNext ? 'Next: ' : '') + esc(epLabel(cw.season, cw.episode)) + '</div>';
+      if (cw.dur && cw.pos) extra += '<div class="pb"><i style="width:' + Math.min(100, Math.round(cw.pos / cw.dur * 100)) + '%"></i></div>';
+    }
+    h += '<div class="card" id="' + this.pfx + 'c' + r + '_' + k + '" style="left:' + (k * this.CW) + 'px"><div class="ct">' + esc(it.name) + '</div>' + extra + '</div>';
+  }
+  var tmp = document.createElement('div'); tmp.innerHTML = h + '</div></div>';
+  return tmp.firstChild;
+};
+Rows.prototype.renumber = function (el, r) {
+  el.id = this.pfx + 'r' + r;
+  var track = el.lastChild, cards = track.childNodes;
+  track.id = this.pfx + 't' + r;
+  for (var k = 0; k < cards.length; k++) { cards[k].id = this.pfx + 'c' + r + '_' + k; if (cards[k].className !== 'card') cards[k].className = 'card'; }
+};
+Rows.prototype.render = function () {
+  var old = this.byKey || {}, next = {}, used = [], r, key, el;
+  for (r = 0; r < this.rows.length; r++) {
+    key = this.keyOf(this.rows[r]); el = old[key];
+    if (el && el.parentNode === this.inner && !next[key]) { delete old[key]; this.renumber(el, r); }
+    else el = this.build(this.rows[r], r);
+    el.style.top = (r * this.RH) + 'px';
+    if (next[key]) key += '#' + r;
+    next[key] = el; used.push(el);
+  }
+  /* Drop rows that went away (and the "Loading…" text), then put the rest in order. */
+  var kids = this.inner.childNodes;
+  for (var i = kids.length - 1; i >= 0; i--) if (used.indexOf(kids[i]) < 0) this.inner.removeChild(kids[i]);
+  for (r = 0; r < used.length; r++) if (this.inner.childNodes[r] !== used[r]) this.inner.insertBefore(used[r], this.inner.childNodes[r] || null);
+  this.byKey = next; this.dims = []; this.last = null;
   this.paint();
 };
 Rows.prototype.cur = function () { var row = this.rows[this.r]; return row ? row.items[this.c[this.r]] : null; };
 Rows.prototype.lazy = function (r) {
   var row = this.rows[r]; if (!row) return;
-  var from = Math.max(0, this.c[r] - 2), to = Math.min(row.items.length - 1, this.c[r] + 9);
+  var from = Math.max(0, this.c[r] - 1), to = Math.min(row.items.length - 1, this.c[r] + 8);
   for (var k = from; k <= to; k++) {
     var it = row.items[k], el = $(this.pfx + 'c' + r + '_' + k);
     if (el && !el.getAttribute('data-l') && it.poster) {
       el.setAttribute('data-l', '1');
       var img = document.createElement('img');
       img.onerror = function () { this.parentNode && this.parentNode.removeChild(this); };
-      img.src = it.poster; el.insertBefore(img, el.firstChild);
+      img.src = posterUrl(it.poster); el.insertBefore(img, el.firstChild);
     }
   }
 };
 Rows.prototype.paint = function (focused) {
   if (!this.rows.length) return;
   this.inner.style.transform = 'translate3d(0,' + (-this.r * this.RH) + 'px,0)';
+  /* Only touch what changed: on older TVs every class or style write costs a style pass. */
+  if (!this.dims) this.dims = [];
   for (var r = 0; r < this.rows.length; r++) {
-    var el = $(this.pfx + 'r' + r);
-    el.className = 'row' + (r === this.r ? '' : ' dim');
-    if (Math.abs(r - this.r) <= 2) {
-      $(this.pfx + 't' + r).style.transform = 'translate3d(' + (-Math.max(0, this.c[r] - 1) * this.CW) + 'px,0,0)';
+    var dim = r !== this.r;
+    if (this.dims[r] !== dim) { $(this.pfx + 'r' + r).className = 'row' + (dim ? ' dim' : ''); this.dims[r] = dim; }
+    /* The row above and the two below: posters are ready before she scrolls to them. */
+    if (r >= this.r - 1 && r <= this.r + 2) {
+      var x = -Math.max(0, this.c[r] - 1) * this.CW, t = $(this.pfx + 't' + r);
+      if (t.getAttribute('data-x') !== String(x)) { t.style.transform = 'translate3d(' + x + 'px,0,0)'; t.setAttribute('data-x', x); }
       this.lazy(r);
     }
   }
@@ -309,20 +350,26 @@ var Home = {
   },
   refreshCw: function () {
     clearTimeout(Home.cwT);
-    /* Several updates in a row (sync, title info) redraw once. */
-    Home.cwT = setTimeout(function () { Home.draw(null, true); if (window.Remote) Remote.publish(); }, 60);
+    /* Several updates in a row (sync, title info) redraw once, and not while the remote is being pressed. */
+    Home.cwT = setTimeout(function () {
+      if (now() - App.lastKey < 700) { Home.refreshCw(); return; }
+      Home.draw(null, true); if (window.Remote) Remote.publish();
+    }, 250);
   },
   hero: function (m) {
     clearTimeout(Home.heroTimer);
     Home.heroTimer = setTimeout(function () {
       if (!m) return;
-      var img = $('heroImg');
-      if (!App.lite) { img.className = 'bg fade'; setTimeout(function () { img.className = 'bg'; }, 30); }
-      $('heroImg').style.backgroundImage = m.background ? 'url("' + m.background + '")' : (m.poster ? 'url("' + m.poster + '")' : 'none');
+      var img = $('heroImg'), bg = m.background ? backdropUrl(m.background) : (m.poster || '');
+      if (bg !== Home.heroBg) {
+        if (!App.lite) { img.className = 'bg fade'; setTimeout(function () { img.className = 'bg'; }, 30); }
+        img.style.backgroundImage = bg ? 'url("' + bg + '")' : 'none';
+        Home.heroBg = bg;
+      }
       $('heroLogo').innerHTML = UI.logo(m);
       $('heroMeta').innerHTML = UI.metaLine(m);
       $('heroDesc').innerHTML = esc(m.description || '');
-    }, App.lite ? 260 : 160);
+    }, App.lite ? 450 : 160);
   },
   key: function (k) {
     if (k === KEY.PLAY || k === KEY.PLAYPAUSE) { var c = Home.rows.cur(); if (c && c._cw) { Detail.open(c, { auto: 'play' }); return; } }
@@ -371,7 +418,7 @@ var Detail = {
     if (Detail.btns[0] && Detail.btns[0].id === 'play') Detail.press(Detail.btns[0]);
   },
   paintHead: function (m) {
-    $('dBg').style.backgroundImage = m.background ? 'url("' + m.background + '")' : 'none';
+    $('dBg').style.backgroundImage = m.background ? 'url("' + backdropUrl(m.background) + '")' : 'none';
     $('dLogo').innerHTML = UI.logo(m);
     $('dMeta').innerHTML = UI.metaLine(m);
     $('dDesc').innerHTML = esc(m.description || '');
@@ -670,22 +717,36 @@ var Subs = {
    say so once and keep a line in Settings. Installing is done from the phone (TV apps can't
    reinstall themselves on Samsung). */
 var Update = {
-  latest: '',
+  latest: '', ready: '', lastCheck: 0,
+  /* Looks for a newer Nuvio Basic. With the loader (boot.js) it downloads and keeps it, and the app
+     switches over the next time it opens or comes back to the front with nothing playing. */
   check: function () {
+    Update.lastCheck = now();
     Net.xhr(CFG.updateUrl, 15000, function (j) {
-      var a = (j && j.assets) || [];
-      for (var i = 0; i < a.length; i++) {
-        var m = /^nuvio-basic-(\d+\.\d+\.\d+)\.json$/.exec(a[i].name || '');
-        if (m && Core.newer(m[1], CFG.version)) {
-          Update.latest = m[1];
-          if (Store.get('updSeen', '') !== m[1]) {
-            Store.set('updSeen', m[1]);
-            UI.toast('Nuvio Basic ' + m[1] + ' is ready. To install it, open TV Setup on the phone and run Samsung setup for this TV.', 12000);
-          }
-          if (App.top() === 'settings') Settings.open();
+      var a = (j && j.assets) || [], ver = '';
+      for (var i = 0; i < a.length; i++) { var m = /^nuvio-basic-(\d+\.\d+\.\d+)\.json$/.exec(a[i].name || ''); if (m) ver = m[1]; }
+      if (!ver || !Core.newer(ver, CFG.version)) return;
+      Update.latest = ver;
+      var manual = function () {
+        if (Store.get('updSeen', '') !== ver) {
+          Store.set('updSeen', ver);
+          UI.toast('Nuvio Basic ' + ver + ' is ready. To install it, open TV Setup on the phone and run Samsung setup for this TV.', 12000);
         }
-      }
+        if (App.top() === 'settings') Settings.open();
+      };
+      if (!window.Boot || !Boot.fetch) { manual(); return; }
+      Boot.fetch(j, function (v) {
+        if (!v) { if (!Boot.busy && Update.ready !== ver) manual(); return; }
+        Update.ready = v;
+        if (App.top() === 'settings') Settings.open();
+      });
     }, function () {});
+  },
+  /* Coming back to the app with an update waiting: switch now, unless something is playing. */
+  resume: function (hiddenFor) {
+    if (Update.ready && !Play.active && hiddenFor > 60000) { Account.flush(); Boot.restart(); return true; }
+    if (now() - Update.lastCheck > 6 * 3600000) Update.check();
+    return false;
   }
 };
 
@@ -1137,7 +1198,9 @@ var Settings = {
       { id: 'anim', label: 'Animations', value: App.lite ? 'Off (faster on older TVs)' : 'On' },
       { id: 'reload', label: 'Reload home rows', value: '' }
     ]);
-    if (Update.latest) Settings.items.unshift({ id: 'update', label: 'Update ready: Nuvio Basic ' + Update.latest, value: 'How to install' });
+    if (window.Boot && Boot.fromBundle) Settings.items.push({ id: 'version', label: 'Version ' + CFG.version + ' (updated itself)', value: 'Problems? Press OK to go back to ' + CFG.installedVersion });
+    if (Update.ready) Settings.items.unshift({ id: 'restart', label: 'Nuvio Basic ' + Update.ready + ' is downloaded', value: 'Press OK to switch to it now' });
+    else if (Update.latest) Settings.items.unshift({ id: 'update', label: 'Update ready: Nuvio Basic ' + Update.latest, value: window.Boot && Boot.busy ? 'Downloading…' : 'How to install' });
   },
   open: function () { Settings.build(); if (Settings.f >= Settings.items.length) Settings.f = 0; Settings.paint(); },
   ago: function (t) { var m = Math.round((now() - t) / 60000); return m < 1 ? 'just now' : m < 60 ? m + ' min ago' : Math.round(m / 60) + ' h ago'; },
@@ -1169,11 +1232,13 @@ var Settings = {
       else if (id === 'prof') Account.nextProfile();
       else if (id === 'sync') { UI.toast('Syncing…', 2000); Account.flush(); Account.pull(function (ok, e) { UI.toast(ok ? 'Continue Watching is up to date' : 'Couldn\'t sync (' + e + ')'); if (App.top() === 'settings') Settings.open(); }); }
       else if (id === 'remote') { Settings.paint(); Settings.showRemote(); return; }
-      else if (id === 'anim') { App.lite = !App.lite; Store.set('lite', App.lite); App.applyLite(); }
+      else if (id === 'anim') { App.lite = !App.lite; Store.set('lite', App.lite); Store.set('liteSet', true); App.applyLite(); Home.rows.byKey = null; Home.draw(null, true); }
       else if (id === 'res') Store.setPref('maxRes', p.maxRes >= 2160 ? 1080 : 2160);
       else if (id === 'lang') Store.setPref('lang', p.lang === 'any' ? 'en' : 'any');
       else if (id === 'next') Store.setPref('autoNext', !p.autoNext);
       else if (id === 'subs') Store.set('subs', Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' ? 'eng' : 'off');
+      else if (id === 'restart') { Account.flush(); Boot.restart(); return; }
+      else if (id === 'version') { UI.toast('Going back to Nuvio Basic ' + CFG.installedVersion + '…'); setTimeout(Boot.reset, 800); return; }
       else if (id === 'update') UI.toast('On the phone: open TV Setup, tap this TV, then run Samsung setup. Continue Watching stays.', 10000);
       else if (id === 'clear') { Store.set('cw', []); Home.refreshCw(); UI.toast('Continue Watching cleared'); }
       else if (id === 'reload') { Streams.cache = {}; Home.load(); UI.toast('Reloading'); }
@@ -1189,7 +1254,9 @@ var App = {
   stack: ['home'], exitArmed: 0, lite: false,
   /* Older TVs (2017-2018) get no animations: transitions cost more there than they're worth. */
   applyLite: function () { document.documentElement.className = App.lite ? 'lite' : ''; },
-  oldTv: function () { var m = /Chrome\/(\d+)/.exec(navigator.userAgent); return !!(m && +m[1] < 56) || /Tizen 3\./.test(navigator.userAgent); },
+  /* 2020 and older Samsungs (Tizen 5.5 and below, Chromium 69 or older) get lite mode by default. */
+  oldTv: function () { var ua = navigator.userAgent, m = /Chrome\/(\d+)/.exec(ua), t = /Tizen (\d+)\.(\d+)/.exec(ua); return !!(m && +m[1] < 76) || !!(t && (+t[1] < 6)); },
+  lastKey: 0,
   top: function () { return App.stack[App.stack.length - 1]; },
   push: function (id) { App.stack.push(id); UI.show(id); },
   pop: function () {
@@ -1223,6 +1290,7 @@ var App = {
   },
   onKey: function (ev) {
     var k = ev.keyCode;
+    App.lastKey = now();
     if (k === KEY.LEFT || k === KEY.RIGHT || k === KEY.UP || k === KEY.DOWN || k === KEY.BKSP) ev.preventDefault();
     if (k === KEY.EXIT) { if (Play.active) Play.close(); return; }
     if (Play.active) { Play.key(k); return; }
@@ -1250,19 +1318,25 @@ var App = {
     else if (top === 'signin') SignIn.key(k);
   },
   init: function () {
-    App.lite = Store.get('lite', App.oldTv()); App.applyLite();
+    /* "liteSet" = she chose it in Settings; otherwise go by the TV (older builds saved no choice). */
+    App.lite = Store.get('liteSet', false) ? Store.get('lite', false) : App.oldTv(); App.applyLite();
     App.keys();
     Home.init(); Search.init();
     document.addEventListener('keydown', App.onKey);
     document.addEventListener('visibilitychange', function () {
-      if (document.hidden) Account.flush();
+      if (document.hidden) { App.hiddenAt = now(); Account.flush(); }
+      else if (Update.resume(now() - (App.hiddenAt || now()))) return;
       else if (Account.on() && now() - Account.lastPull > 60000 && !Play.active) Account.pull();
       if (!Play.active) return;
       if (document.hidden) { Play.save(); Play.B.suspend(); }
       else { Play.B.restore(); }
     });
     UI.clock(); setInterval(UI.clock, 15000);
-    setTimeout(Update.check, 8000); setInterval(Update.check, 12 * 3600000);
+    setTimeout(Update.check, 30000); setInterval(function () { if (!Play.active) Update.check(); }, 6 * 3600000);
+    /* This copy started fine: tell the loader, so it won't fall back to the installed one. */
+    if (window.Boot) setTimeout(Boot.ok, 20000);
+    if (window.Boot && Boot.fromBundle && Store.get('ranVer', '') !== CFG.version) setTimeout(function () { UI.toast('Nuvio Basic updated to ' + CFG.version, 5000); }, 2500);
+    Store.set('ranVer', CFG.version);
     setInterval(Play.endCheck, 1000);
     UI.show('home');
     Home.load();

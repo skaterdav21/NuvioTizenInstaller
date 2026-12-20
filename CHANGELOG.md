@@ -1,3 +1,13 @@
+## 1.20.0
+
+- **Nuvio Basic 2.1 updates itself.** Every release now publishes the app as one file. Basic checks for it in the background (30 seconds after opening, then every 6 hours), downloads and checks it, and switches over the next time it opens or comes back to the front with nothing playing. No TV Setup run needed. If a downloaded version fails to start twice, it goes back to the one TV Setup installed, and Settings has a "go back" option too. This is the last update that needs TV Setup; addon or account changes still do.
+- **Faster on older Samsungs.**
+  - Lite mode (no animations) is now on by default for 2020 and older TVs. Before, only 2017 TVs got it, so 2018 to 2020 TVs were running every animation.
+  - Smaller posters on those TVs (a quarter of the pixels to decode), and a medium-size backdrop everywhere.
+  - Syncing Continue Watching no longer rebuilds every row on the home screen. Only the Continue Watching row changes, and it waits until you stop pressing buttons.
+  - The backdrop, its shading and the top bar each get their own layer, so a new backdrop doesn't repaint the gradients.
+  - Account sync starts a couple of seconds after the home rows load, not alongside them.
+
 ## 1.19.0
 
 - **Nuvio Basic 2.0 for Samsung.**
