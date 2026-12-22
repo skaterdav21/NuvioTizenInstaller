@@ -1,3 +1,13 @@
+## 1.23.0
+
+- **Samsung: pick the Nuvio Legacy version.** Under Nuvio Legacy, **Version** lists every release (newest first, test builds marked). If an update crashes, pick the one that worked. Picking an older one turns on a clean install, since an older version can't go on over a newer one.
+- **Samsung: Clean up and speed up.**
+  - **Clean install Nuvio**: removes it first, with its saved data, then installs fresh. This is the usual fix when an app crashes after an update. You sign in to Nuvio again afterwards.
+  - **Remove apps** from the phone: lists the TV's apps (built-in parts of the TV aren't shown) and removes the ones you tick. Each removal is checked against the TV's app list. If the TV won't let one go, setup says so and shows where to delete it with the remote.
+  - **Close apps running in the background**, so Nuvio has more memory on older TVs. Uses the TV's local API; TVs that don't answer get a tip to restart instead.
+  - **Skip reinstalling Nuvio this time** for a quick clean-up or button change.
+  - Tips: a full restart (hold Power until the logo shows), and Device Care on 2020+ TVs.
+
 ## 1.22.0
 
 - **Samsung: Netflix and Prime Video buttons can open Nuvio.** In the Samsung plan, under **Remote buttons**, pick Nuvio Basic or Nuvio Classic for either button. Samsung has no setting for these buttons: each opens whatever app is installed under that service's ID. So TV Setup removes the real app and installs a tiny stand-in under the same ID that opens Nuvio (falling back to the other Nuvio if that one's missing). **Give it back** removes the stand-in, and pressing the button then offers to reinstall the real app from Samsung's store. If the TV won't let the app be removed, setup says how to delete it with the remote. If it came built into the TV, setup says the button can't be changed. **Only change the buttons this time** skips reinstalling Nuvio.

@@ -457,6 +457,39 @@ function legacyVariantForTizen(version) {
   return "80";
 }
 
+// Every Nuvio Legacy release with its Samsung packages, newest first, so a broken update can be rolled back.
+async function listLegacyReleases() {
+  let rows = [];
+  try {
+    rows = await fetchJson(`https://api.github.com/repos/${legacyRepo}/releases?per_page=20`);
+  } catch {
+    const feed = await fetch(`https://github.com/${legacyRepo}/releases.atom`, { headers: { "User-Agent": "Nuvio-TV-Installer" } });
+    const text = feed.ok ? await feed.text() : "";
+    rows = [...text.matchAll(/<entry>[\s\S]*?<updated>([^<]+)<\/updated>[\s\S]*?\/releases\/tag\/([^"<\s]+)/g)].map((m) => ({ tag_name: decodeURIComponent(m[2]), published_at: m[1], assets: null }));
+  }
+  return (Array.isArray(rows) ? rows : [])
+    .filter((r) => r && r.tag_name && !r.draft)
+    .map((r) => ({
+      tag: r.tag_name,
+      date: String(r.published_at || r.created_at || "").slice(0, 10),
+      prerelease: Boolean(r.prerelease),
+      variants: Array.isArray(r.assets) ? Object.keys(legacyVariants).filter((v) => r.assets.some((a) => legacyVariants[v].pattern.test(a.name))) : null
+    }))
+    .filter((r) => r.variants === null || r.variants.length);
+}
+
+async function getLegacyRelease(event, tag) {
+  if (!tag) return getLatestLegacyRelease(event);
+  try {
+    return await fetchJson(`https://api.github.com/repos/${legacyRepo}/releases/tags/${encodeURIComponent(tag)}`);
+  } catch (error) {
+    emit(event, { type: "info", text: `GitHub API unavailable (${error?.message || error}); using the usual package names for ${tag}.` });
+  }
+  const version = tag.replace(/^v/i, "");
+  const names = [`Nuvio-${version}-NuvioTpk40.tpk`, `Nuvio-${version}-NuvioTpk60.tpk`, `Nuvio-${version}-NuvioTpk65.tpk`, `Nuvio-${version}-NuvioTpk.tpk`];
+  return { tag_name: tag, assets: names.map((name) => ({ name, browser_download_url: `https://github.com/${legacyRepo}/releases/download/${tag}/${name}` })) };
+}
+
 async function getLatestLegacyRelease(event) {
   try {
     return await fetchJson(`https://api.github.com/repos/${legacyRepo}/releases/latest`);
@@ -527,7 +560,7 @@ async function findCachedLegacyPackage(variant) {
   return found[0]?.fullPath || "";
 }
 
-async function resolveLegacyPackage(event, transport, requestedVariant, ip = "") {
+async function resolveLegacyPackage(event, transport, requestedVariant, ip = "", version = "") {
   let variant = String(requestedVariant || "auto").trim();
   if (!legacyVariants[variant] && ip) {
     const remembered = (await readRememberedLegacyVariants())[ip];
@@ -560,8 +593,9 @@ async function resolveLegacyPackage(event, transport, requestedVariant, ip = "")
 
   let release;
   try {
-    release = await getLatestLegacyRelease(event);
+    release = await getLegacyRelease(event, version);
   } catch (error) {
+    if (version) throw error;
     const cached = await findCachedLegacyPackage(variant);
     if (!cached) throw error;
     emit(event, { type: "info", text: `Couldn't check GitHub for a newer Nuvio Legacy (${error?.message || error}); using the downloaded ${path.basename(cached)}.` });
@@ -2700,6 +2734,46 @@ async function prepareSamsungButton(event, transport, options) {
   function ids(a) { return [a?.app_tizen_id, a?.app_id].filter(Boolean).join(", "); }
 }
 
+// Apps a person installed or that came with the TV from Samsung's store: the ones that can go.
+// Firmware parts (org.tizen.*, com.samsung.*) aren't offered.
+const STORE_APP_ID = /^[A-Za-z0-9]{10}\.[A-Za-z0-9_-]+$/;
+function removableSamsungApps(apps) {
+  const seen = new Set();
+  return (apps || []).map((a) => {
+    const id = [a.app_tizen_id, a.app_id].map((v) => String(v || "").trim()).find((v) => STORE_APP_ID.test(v)) || "";
+    const title = String(a.app_title || a.app_name || a.name || "").trim() || id;
+    if (!id || seen.has(id)) return null;
+    seen.add(id);
+    const kind = legacyAppIds.includes(id) ? "legacy" : basicAppIds.includes(id) ? "basic" : /^Nuvio \(/.test(title) ? "button" : "app";
+    return { id, title, kind };
+  }).filter(Boolean).sort((x, y) => (x.kind === "app") - (y.kind === "app") || x.title.localeCompare(y.title));
+}
+
+async function samsungListAppsFor(event, ip) {
+  const transport = await connectSamsungTransport(event, ip);
+  try { return removableSamsungApps(await listSamsungApps(event, transport)); } finally { closeSamsungTransport(transport); }
+}
+
+// Close apps left running in the background (Samsung keeps them in memory), through the TV's own
+// local API, the one phone remotes use. Best effort: some TVs only answer paired remotes.
+async function samsungCloseApps(event, ip, apps, keep = []) {
+  let closed = 0, answered = 0;
+  for (const a of apps) {
+    if (keep.includes(a.id)) continue;
+    const url = `http://${ip}:8001/api/v2/applications/${encodeURIComponent(a.id)}`;
+    try {
+      const r = await fetch(url, { signal: AbortSignal.timeout(3000) });
+      if (!r.ok) continue;
+      answered++;
+      const j = await r.json().catch(() => ({}));
+      if (!j.running) continue;
+      const d = await fetch(url, { method: "DELETE", signal: AbortSignal.timeout(4000) });
+      if (d.ok) { closed++; emit(event, { type: "info", text: `Closed ${a.title}.` }); }
+    } catch {}
+  }
+  return { closed, answered };
+}
+
 async function runSamsung(event, action, options) {
   const ip = requireValue(options.ip, "IP Samsung TV");
   const isPlex = options.app === "plex";
@@ -2712,6 +2786,32 @@ async function runSamsung(event, action, options) {
     : isLegacy
       ? tizenIdentifierCandidates(legacyAppIds)
       : tizenIdentifierCandidates(config.tizen.appId, config.tizen.packageId, config.tizen.appIds);
+
+  if (action === "remove") {
+    // From the phone too: the TV's own uninstall command, checked by reading the app list again.
+    const transport = await connectSamsungTransport(event, ip);
+    try {
+      const wanted = (options.apps || []).filter((a) => a && STORE_APP_ID.test(a.id));
+      let removed = 0;
+      for (const a of wanted) {
+        emit(event, { type: "info", text: `Removing ${a.title}…` });
+        const gone = await samsungRemoveApp(event, transport, (x) => [x.app_tizen_id, x.app_id].includes(a.id), [a.id, a.id.split(".")[0]]);
+        if (gone) { removed++; emit(event, { type: "info", text: `Removed ${a.title}.` }); }
+        else emit(event, { type: "error", text: `Couldn't remove ${a.title}. It may be built into this TV; on the TV try Apps → Settings (gear) → ${a.title} → Delete.` });
+      }
+      emit(event, { type: "info", text: `Removed ${removed} of ${wanted.length} app${wanted.length === 1 ? "" : "s"}.` });
+      if (wanted.length && !removed) throw new Error("The TV didn't let TV Setup remove any of them.");
+    } finally { closeSamsungTransport(transport); }
+    return;
+  }
+
+  if (action === "close") {
+    const apps = await samsungListAppsFor(event, ip);
+    const keep = [...legacyAppIds, ...basicAppIds];
+    const { closed, answered } = await samsungCloseApps(event, ip, apps, keep);
+    emit(event, { type: "info", text: answered ? `Closed ${closed} background app${closed === 1 ? "" : "s"}.` : "This TV didn't answer TV Setup's request to close apps; restart it instead (hold Power on the remote until the logo shows)." });
+    return;
+  }
 
   if (action === "uninstall") {
     const transport = await connectSamsungSdbTransport(event, ip);
@@ -2728,6 +2828,18 @@ async function runSamsung(event, action, options) {
       return;
     }
 
+    // Clean install: take the app off first (its data too), so leftovers from an earlier version can't
+    // crash the new one, and an older version can go on over a newer one.
+    if (options.cleanInstall && (isLegacy || isBasic)) {
+      const label = isLegacy ? "Nuvio Legacy" : "Nuvio Basic";
+      const listed = await listSamsungApps(event, transport).catch(() => []);
+      if (listed.some((a) => configuredIds.some((id) => [a.app_tizen_id, a.app_id, a.app_package_id, a.package_id].includes(id)))) {
+        emit(event, { type: "info", text: `Clean install: removing ${label} first…` });
+        const gone = await samsungRemoveApp(event, transport, (a) => configuredIds.some((id) => [a.app_tizen_id, a.app_id, a.app_package_id, a.package_id].includes(id)), configuredIds);
+        emit(event, { type: "info", text: gone ? `Removed the old ${label}.` : `Couldn't remove the old ${label}; installing over it.` });
+      }
+    }
+
     let buttonPlan = null;
     if (options.app === "button") {
       buttonPlan = await prepareSamsungButton(event, transport, options);
@@ -2741,7 +2853,7 @@ async function runSamsung(event, action, options) {
       : isBasic
         ? await buildBasicPackage(event, options)
       : isLegacy
-        ? (legacyResolved = await resolveLegacyPackage(event, transport, options.legacyVariant, ip)).packagePath
+        ? (legacyResolved = await resolveLegacyPackage(event, transport, options.legacyVariant, ip, options.legacyVersion || "")).packagePath
         : options.packagePath || await resolveReleaseAsset(event, "tizen", options.releaseId);
     const preparedPackage = await prepareSamsungPackage(event, transport, packagePath, options);
     let installPackagePath = "";
@@ -2919,7 +3031,7 @@ ipcMain.handle("installer:prefetch", async (event, request = {}) => {
 
   if (apps.includes("legacy")) {
     try {
-      const { packagePath } = await resolveLegacyPackage(event, null, request.legacyVariant, ip);
+      const { packagePath } = await resolveLegacyPackage(event, null, request.legacyVariant, ip, request.legacyVersion || "");
       packages.push(packagePath);
       summary.downloaded.push(path.basename(packagePath));
     } catch (error) {
@@ -2964,6 +3076,9 @@ ipcMain.handle("installer:prefetch", async (event, request = {}) => {
   });
   return summary;
 });
+
+ipcMain.handle("samsung:legacyReleases", async () => listLegacyReleases());
+ipcMain.handle("samsung:apps", async (event, request = {}) => samsungListAppsFor({ sender: { send: () => {} } }, String(request.ip || "").trim()));
 
 ipcMain.handle("installer:selectFile", async () => {
   const { canceled, filePaths } = await dialog.showOpenDialog({

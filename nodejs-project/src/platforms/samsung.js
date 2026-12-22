@@ -56,7 +56,7 @@ async function inspect({ ip }) {
     age,
     tooOld: Boolean(age.year && age.year < 2018) || Boolean(info.legacy),
     recommendations: { nuvio: "legacy", legacyVariant: guessed, app: saved?.choices?.app || "legacy" },
-    buttons: saved?.choices?.buttons || {}, buttonNames: Object.fromEntries(Object.entries(buttons.BUTTONS).map(([k, b]) => [k, b.label])),
+    buttons: saved?.choices?.buttons || {}, legacyVersion: saved?.choices?.legacyVersion || "", buttonNames: Object.fromEntries(Object.entries(buttons.BUTTONS).map(([k, b]) => [k, b.label])),
     apps: APPS
   };
 }
@@ -67,16 +67,29 @@ function appChoice(choices) {
   return ["legacy", "basic", "both"].includes(choices?.app) ? choices.app : "legacy";
 }
 
+/* Clean-up steps: remove the apps she picked, close what's running in the background. */
+function cleanupSteps(choices = {}) {
+  const out = [];
+  const n = (choices.removeApps || []).length;
+  if (n) out.push({ id: "remove", label: `Remove ${n} app${n === 1 ? "" : "s"}` });
+  if (choices.closeApps) out.push({ id: "close", label: "Close apps running in the background" });
+  return out;
+}
+function extrasOnly(choices) {
+  return Boolean((choices.skipInstall || choices.buttonsOnly) && (buttons.buttonSteps(choices).length || cleanupSteps(choices).length));
+}
+
 function stepsFor(choices = {}) {
   const app = appChoice(choices);
-  /* Just the remote buttons this time: no reinstall of Nuvio. */
-  if (choices.buttonsOnly && buttons.buttonSteps(choices).length) return [{ id: "connect", label: "Connect to the TV" }, ...buttons.buttonSteps(choices)];
+  /* Only the extras this time (buttons, clean-up): no reinstall of Nuvio. */
+  if (extrasOnly(choices)) return [{ id: "connect", label: "Connect to the TV" }, ...cleanupSteps(choices), ...buttons.buttonSteps(choices)];
   const first = app === "basic" ? "Nuvio Basic" : "Nuvio Legacy";
   const steps = [
     { id: "connect", label: "Connect to the TV" },
+    ...cleanupSteps(choices),
     { id: "cert", label: "Samsung certificate for this TV" },
     { id: "upload", label: `Upload ${first}` },
-    { id: "install", label: `Install ${first} on the TV` }
+    { id: "install", label: `${choices.cleanInstall ? "Clean install" : "Install"} ${first}${choices.legacyVersion && first === "Nuvio Legacy" ? ` ${choices.legacyVersion}` : ""} on the TV` }
   ];
   if (app === "both") steps.push({ id: "basic", label: "Build and install Nuvio Basic" });
   steps.push(...buttons.buttonSteps(choices));
@@ -110,11 +123,35 @@ async function runButtons({ ip, choices }, job, steps) {
   }
 }
 
+async function runCleanup({ ip, choices }, job, steps) {
+  const pipe = (step) => ({ sender: { send: (_c, p) => {
+    const text = String(p?.text || "");
+    job.log(text, p?.type || "info");
+    if (/Direct Samsung connection is active/.test(text) && steps.connect.status !== "done") steps.connect.done("Connected");
+    if (/^(Removing|Removed|Closed) /.test(text)) step.detail(text);
+  } } });
+  if (steps.remove) {
+    steps.remove.start("Removing…");
+    let summary = "";
+    const r = await handlers.get("installer:run")({ sender: { send: (c, p) => { if (/^Removed \d+ of/.test(String(p?.text || ""))) summary = p.text; pipe(steps.remove).sender.send(c, p); } } },
+      { platform: "samsung", action: "remove", options: { ip, apps: choices.removeApps, mode: "simple" } });
+    if (r?.ok) steps.remove.done(summary || "Removed"); else steps.remove.fail(r?.error || "Couldn't remove them");
+  }
+  if (steps.close) {
+    steps.close.start("Asking the TV…");
+    let summary = "";
+    const r = await handlers.get("installer:run")({ sender: { send: (c, p) => { if (/^Closed \d+ background|didn't answer/.test(String(p?.text || ""))) summary = p.text; pipe(steps.close).sender.send(c, p); } } },
+      { platform: "samsung", action: "close", options: { ip, mode: "simple" } });
+    if (r?.ok) steps.close.done(summary || "Done"); else steps.close.skip(r?.error || "The TV didn't answer");
+  }
+}
+
 async function run({ ip, choices }, job) {
   const app = appChoice(choices);
-  if (choices.buttonsOnly && buttons.buttonSteps(choices).length) {
+  if (extrasOnly(choices)) {
     const steps = Object.fromEntries(stepsFor(choices).map((def) => [def.id, job.step(def.id)]));
     steps.connect.start(`Connecting to ${ip}…`);
+    await runCleanup({ ip, choices }, job, steps);
     await runButtons({ ip, choices }, job, steps);
     if (steps.connect.status !== "done") steps.connect.done("Connected");
     const saved = await store.getDevice(`samsung-${ip}`);
@@ -154,11 +191,17 @@ async function run({ ip, choices }, job) {
     }
   };
 
+  if (cleanupSteps(choices).length) {
+    const cleanSteps = Object.fromEntries(cleanupSteps(choices).map((def) => [def.id, steps[def.id]]));
+    await runCleanup({ ip, choices }, job, { ...cleanSteps, connect: steps.connect });
+    current = "connect";
+  }
+
   const basicConfig = app === "legacy" ? null : await nuvioBasic.getConfig();
   const result = await handlers.get("installer:run")(event, {
     platform: "samsung",
     action: "install",
-    options: { app: first, ip, mode: "simple", legacyVariant: choices.legacyVariant || "auto", samsungCert: { auto: true }, basicConfig }
+    options: { app: first, ip, mode: "simple", legacyVariant: choices.legacyVariant || "auto", legacyVersion: first === "legacy" ? (choices.legacyVersion || "") : "", cleanInstall: Boolean(choices.cleanInstall), samsungCert: { auto: true }, basicConfig }
   });
   if (!result?.ok) {
     const failing = Object.values(steps).find((step) => step.status === "running" || step.status === "waiting") || steps[current];
@@ -166,6 +209,7 @@ async function run({ ip, choices }, job) {
     throw new Error(result?.error || "Install failed");
   }
   for (const id of ["connect", "cert", "upload", "install"]) if (steps[id].status !== "done") steps[id].done();
+  for (const def of cleanupSteps(choices)) if (steps[def.id].status === "pending") steps[def.id].skip();
 
   // Both: Nuvio Basic goes on second, over the connection and certificate that just worked.
   if (app === "both") {
@@ -181,7 +225,7 @@ async function run({ ip, choices }, job) {
       }
     }, {
       platform: "samsung", action: "install",
-      options: { app: "basic", ip, mode: "simple", samsungCert: { auto: true }, basicConfig }
+      options: { app: "basic", ip, mode: "simple", cleanInstall: Boolean(choices.cleanInstall), samsungCert: { auto: true }, basicConfig }
     });
     if (second?.ok) steps.basic.done("Installed");
     else steps.basic.fail(second?.error || "Nuvio Basic install failed");
@@ -198,7 +242,7 @@ async function run({ ip, choices }, job) {
     }).catch(() => null);
     steps.finish.done(launched?.ok ? `${name} is opening on the TV` : `Installed. Open ${name} from the TV's apps.`);
   }
-  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant, app, buttons: keptButtons(choices) } });
+  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant, legacyVersion: choices.legacyVersion || "", app, buttons: keptButtons(choices) } });
   return { deviceKey: `samsung-${ip}` };
 }
 
@@ -209,4 +253,4 @@ function keptButtons(choices) {
   return out;
 }
 
-module.exports = { init, inspect, run, stepsFor, variantFromModel, VARIANTS, APPS };
+module.exports = { init, inspect, run, stepsFor, cleanupSteps, variantFromModel, VARIANTS, APPS };

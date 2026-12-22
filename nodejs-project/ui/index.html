@@ -590,7 +590,7 @@ async function connectNow() {
 }
 
 function defaultChoices(s) {
-  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy", buttons: { ...(s.buttons || {}) }, buttonsOnly: false };
+  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy", buttons: { ...(s.buttons || {}) }, skipInstall: false, legacyVersion: s.legacyVersion || "", cleanInstall: false, closeApps: false, removeApps: [] };
   if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", takeHome: true, homeOnly: true, bootHome: false, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
   if (s.platform === "lg") return { nuvio: s.installed?.nuvioVersion ? "default" : "default", home: true, homeOnly: true, bootHome: false };
   const selected = s.debloat.categories.flatMap((c) => c.items.filter((i) => i.selected).map((i) => i.pkg));
@@ -660,10 +660,11 @@ function viewPlan() {
       ${radio("sapp", "basic", app, "Nuvio Basic", "Simple and steady, and quick on older TVs. Always plays the next episode of the show you're watching, picks a normal 1080p English source, skips files Samsung TVs can't play (Dolby Vision only, DTS, TrueHD), and moves to another source if one won't start. Can share Continue Watching with your Nuvio account, and has a phone remote.", s.recommendations.app === "basic")}
       ${radio("sapp", "both", app, "Both", "Nuvio Basic for everyday watching, Nuvio Legacy kept for your account. Two apps in the TV's app bar.", s.recommendations.app === "both")}</div>`;
     if (app !== "legacy") body += basicPanel();
-    body += buttonsPanel(s, c);
+    body += buttonsPanel(s, c) + cleanupPanel(s, c);
     if (app !== "basic") body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
       <label class="opt"><span class="grow"><span class="t">TV generation</span><span class="d">Picked from the model. Change it if setup says the build doesn't fit.</span>
-      <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label></div>`;
+      <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label>
+      ${legacyVersionPicker(c)}</div>`;
     body += `<p class="small muted">${s.certificateSaved ? "A Samsung certificate is saved on this phone, so sign-in should be skipped." : "First time on this TV: you'll sign in to a Samsung account once, in ${BROWSER}. The certificate is saved for future updates."}</p>
       ${quickAccess("samsung", app === "legacy" ? "Nuvio" : "Nuvio Basic")}${app !== "basic" ? nuvioTips() : ""}${checklist("samsung")}`;
   } else if (s.platform === "lg" && s.rootMode) {
@@ -705,7 +706,7 @@ function viewPlan() {
   }
   $("view").innerHTML = body;
   bindPlan();
-  if (s.platform === "samsung" && c.buttonsOnly && Object.values(c.buttons || {}).some(Boolean)) setDock("Change the buttons", "About a minute", startRun, { pulse: true });
+  if (s.platform === "samsung" && c.skipInstall && (Object.values(c.buttons || {}).some(Boolean) || (c.removeApps || []).length || c.closeApps)) setDock("Clean up", "About a minute", startRun, { pulse: true });
   else setDock("Start setup", s.platform === "android" ? estimate() : "About 2 to 4 minutes", startRun, { pulse: true });
 }
 
@@ -789,19 +790,64 @@ function buttonsPanel(s, c) {
     return `<label class="opt"><span class="grow"><span class="t">${esc(names[k])} button</span>
       <select data-btn="${k}" style="margin-top:10px">${opts.map(([o, l]) => `<option value="${o}" ${v === o ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label>`;
   };
-  const any = Object.values(c.buttons || {}).some(Boolean);
   return `<div class="group"><div class="head"><b>Remote buttons</b><span class="muted">one press to Nuvio</span></div>
     <div class="opt" style="padding-bottom:0"><span class="d">Samsung has no setting for these buttons: each opens whatever app is installed under that service's ID. So TV Setup removes the real app and puts a tiny stand-in in its place that opens Nuvio. You lose that app on this TV until you give the button back (then pressing it reinstalls the app from Samsung's store). Not possible if the app came built into the TV; setup will say so.</span></div>
     ${row("netflix")}${row("prime")}
-    ${any ? toggle("bonly", c.buttonsOnly, "Only change the buttons this time", "Skips reinstalling Nuvio. Quicker if Nuvio is already set up.") : ""}</div>`;
+</div>`;
 }
 document.addEventListener("change", (e) => {
   const k = e.target?.dataset?.btn;
   if (!k || !state.choices) return;
   state.choices.buttons = { ...(state.choices.buttons || {}), [k]: e.target.value };
-  if (!Object.values(state.choices.buttons).some(Boolean)) state.choices.buttonsOnly = false;
   if (state.view === "plan") viewPlan();
 });
+
+/* Nuvio Legacy version: newest by default, or an earlier one if an update misbehaves. */
+function legacyVersionPicker(c) {
+  if (!state.legacyReleases && !state.legacyReleasesLoading) {
+    state.legacyReleasesLoading = true;
+    invoke("samsung:legacyReleases").then((r) => { state.legacyReleases = r || []; }).catch(() => { state.legacyReleases = []; })
+      .finally(() => { state.legacyReleasesLoading = false; if (state.view === "plan") viewPlan(); });
+  }
+  const rel = state.legacyReleases || [];
+  const newest = rel.find((r) => !r.prerelease);
+  const opts = [["", `Newest${newest ? ` (${newest.tag})` : ""}`], ...rel.filter((r) => r !== newest).map((r) => [r.tag, `${r.tag}${r.prerelease ? " (test build)" : ""}${r.date ? `, ${r.date}` : ""}`])];
+  if (c.legacyVersion && !opts.some(([v]) => v === c.legacyVersion)) opts.push([c.legacyVersion, c.legacyVersion]);
+  return `<label class="opt"><span class="grow"><span class="t">Version</span><span class="d">If an update crashes, pick the one that worked. Going back to an older version needs a clean install (turned on for you below).</span>
+    <select id="legacy-ver" style="margin-top:10px">${opts.map(([v, l]) => `<option value="${esc(v)}" ${(c.legacyVersion || "") === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select>
+    ${state.legacyReleasesLoading ? `<span class="d">Loading versions…</span>` : ""}</span></label>`;
+}
+
+/* Clean up and speed up: clean reinstall, remove apps, close background apps, and tips. */
+function cleanupPanel(s, c) {
+  const n = (c.removeApps || []).length;
+  const extras = n || c.closeApps || Object.values(c.buttons || {}).some(Boolean);
+  return `<div class="group"><div class="head"><b>Clean up and speed up</b></div>
+    ${toggle("clean", c.cleanInstall, "Clean install Nuvio", "Removes it from the TV first, with its saved data, then installs fresh. Fixes crashes after an update. You'll sign in to your Nuvio account again.")}
+    ${toggle("closeapps", c.closeApps, "Close apps running in the background", "Samsung keeps apps you've opened in memory. Closing them gives Nuvio more room on older TVs.")}
+    <div class="opt"><span class="grow"><span class="t">Remove apps</span><span class="d">${n ? esc(c.removeApps.map((a) => a.title).join(", ")) : "Apps she never uses take storage and some start in the background."}</span>
+      <button class="btn" id="pick-remove" style="margin-top:10px">${n ? `Change (${n} picked)` : "Choose apps to remove"}</button></span></div>
+    ${extras ? toggle("skip", c.skipInstall, "Skip reinstalling Nuvio this time", "Only does the clean-up and remote buttons. About a minute.") : ""}
+    <div class="opt"><span class="d"><b>Also worth doing:</b> restart the TV now and then by holding <b>Power</b> on the remote until the Samsung logo shows; that clears its memory properly. On 2020 and newer TVs, Settings → Support → <b>Device Care</b> → Start Device Care does a similar clean-up.</span></div></div>`;
+}
+
+async function openRemoveSheet() {
+  const s = state.summary, c = state.choices;
+  openSheet(`<h2>Remove apps</h2><p class="lede">Loading the TV's apps…</p>`);
+  let apps = [];
+  try { apps = await invoke("samsung:apps", { ip: s.ip }); }
+  catch (e) { openSheet(`<h2>Remove apps</h2><p class="lede">Couldn't read the TV's apps: ${esc(e.message)}</p><button class="btn full" id="rm-close">Close</button>`); $("rm-close").onclick = closeSheet; return; }
+  const picked = new Set((c.removeApps || []).map((a) => a.id));
+  const note = { legacy: "Nuvio Legacy", basic: "Nuvio Basic", button: "remote button stand-in" };
+  openSheet(`<h2>Remove apps</h2><p class="lede">Tick the ones to take off the TV. Built-in parts of the TV aren't listed. Some apps that came with the TV can't be removed; setup will say which.</p>
+    <div class="group">${apps.map((a) => `<label class="opt"><input type="checkbox" data-rm="${esc(a.id)}" ${picked.has(a.id) ? "checked" : ""}><span><span class="t">${esc(a.title)}</span><span class="d">${note[a.kind] ? `${note[a.kind]} · ` : ""}${esc(a.id)}</span></span></label>`).join("") || `<div class="opt"><span class="d">No removable apps found.</span></div>`}</div>
+    <button class="btn full primary" id="rm-save">Done</button>`);
+  $("rm-save").onclick = () => {
+    c.removeApps = apps.filter((a) => document.querySelector(`input[data-rm="${CSS.escape(a.id)}"]`)?.checked).map((a) => ({ id: a.id, title: a.title }));
+    closeSheet(); viewPlan();
+  };
+}
+document.addEventListener("click", (e) => { if (e.target.id === "pick-remove") openRemoveSheet(); });
 
 function quickAccess(kind, appName = "Nuvio") {
   if (kind !== "samsung") return "";
@@ -847,7 +893,10 @@ function bindPlan() {
   document.querySelectorAll('input[name="lgvar"]').forEach((el) => el.onchange = () => { c.nuvio = el.value; });
   { const el = document.querySelector('input[name="lghome"]'); if (el) el.onchange = () => { c.home = el.checked; }; }
   { const el = document.querySelector('input[name="lgboot"]'); if (el) el.onchange = () => { c.bootHome = el.checked; }; }
-  { const el = document.querySelector('input[name="bonly"]'); if (el) el.onchange = () => { c.buttonsOnly = el.checked; }; }
+  { const el = document.querySelector('input[name="skip"]'); if (el) el.onchange = () => { c.skipInstall = el.checked; viewPlan(); }; }
+  { const el = document.querySelector('input[name="clean"]'); if (el) el.onchange = () => { c.cleanInstall = el.checked; }; }
+  { const el = document.querySelector('input[name="closeapps"]'); if (el) el.onchange = () => { c.closeApps = el.checked; viewPlan(); }; }
+  { const el = $("legacy-ver"); if (el) el.onchange = () => { c.legacyVersion = el.value; if (el.value) c.cleanInstall = true; viewPlan(); }; }
   { const el = document.querySelector('input[name="lghomeonly"]'); if (el) el.onchange = () => { c.homeOnly = el.checked; if (c.homeOnly) c.bootHome = false; render(); }; }
   { const el = document.querySelector('input[name="takehome"]'); if (el) el.onchange = () => { c.takeHome = el.checked; }; }
   document.querySelectorAll("[data-sc]").forEach((el) => el.onchange = () => { c.shortcuts[el.dataset.sc] = el.value; });
@@ -1062,7 +1111,7 @@ function orsayEvent(payload) {
 async function startRun() {
   const s = state.summary;
   const choices = { ...state.choices };
-  if (s.platform === "samsung" && choices.app && choices.app !== "legacy" && !choices.buttonsOnly) {
+  if (s.platform === "samsung" && choices.app && choices.app !== "legacy" && !choices.skipInstall) {
     const patch = basicCollect();
     if (patch) {
       try { state.basicCfg = await invoke("basic:setConfig", patch); } catch (e) { toast(e.message, 5000); return; }

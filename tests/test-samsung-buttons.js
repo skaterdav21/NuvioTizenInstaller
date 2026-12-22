@@ -77,7 +77,7 @@ const firstPart = (async () => {
   await firstPart;
   const root = path.join(__dirname, "..", "nodejs-project");
   process.env.NUVIO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "btnmain-"));
-  const src = fs.readFileSync(path.join(root, "src/main.js"), "utf8") + "\nmodule.exports.__t = { prepareSamsungButton };";
+  const src = fs.readFileSync(path.join(root, "src/main.js"), "utf8") + "\nmodule.exports.__t = { prepareSamsungButton, removableSamsungApps, samsungRemoveApp };";
   const tmpMain = path.join(root, "src", "__test_main_buttons.js");
   fs.writeFileSync(tmpMain, src);
   require(path.join(root, "src/net-patch"));
@@ -123,6 +123,32 @@ else if (a[i + 2] === "vd_appuninstall") { const id = a[i + 3]; const left = app
     const plan = await T.prepareSamsungButton(ev, tv, { button: "netflix", target: "restore" });
     assert.ok(plan.done);
     assert.deepStrictEqual(apps().map((x) => x.title), ["Prime Video"]);
+  });
+
+  await t("TV: app list offers store apps, not firmware, Nuvio first", () => {
+    const list = T.removableSamsungApps([
+      { app_tizen_id: "org.tizen.browser", app_title: "Internet" },
+      { app_tizen_id: "9Ur5IzDKqV.TizenYouTube", app_title: "YouTube" },
+      { app_tizen_id: "NuvioTV002.Nuvio", app_title: "Nuvio" },
+      { app_tizen_id: "evKhCgZelL.AmazonIgnitionLauncher2", app_title: "Nuvio (Prime Video button)" },
+      { app_tizen_id: "9Ur5IzDKqV.TizenYouTube", app_title: "YouTube" }
+    ]);
+    assert.deepStrictEqual(list.map((a) => a.kind + ":" + a.title), ["legacy:Nuvio", "button:Nuvio (Prime Video button)", "app:YouTube"]);
+  });
+
+  await t("TV: removing an app is checked against the app list", async () => {
+    setApps([{ id: "9Ur5IzDKqV.TizenYouTube", title: "YouTube" }, { id: "AbCdEfGhIj.Locked", title: "Stuck", locked: true }]);
+    assert.strictEqual(await T.samsungRemoveApp(ev, tv, (x) => x.app_tizen_id === "9Ur5IzDKqV.TizenYouTube", ["9Ur5IzDKqV.TizenYouTube"]), true);
+    assert.strictEqual(await T.samsungRemoveApp(ev, tv, (x) => x.app_tizen_id === "AbCdEfGhIj.Locked", ["AbCdEfGhIj.Locked", "AbCdEfGhIj"]), false);
+  });
+
+  await t("job steps: clean-up first, clean install label, clean-up only", () => {
+    const samsung = require("../nodejs-project/src/platforms/samsung");
+    const st = samsung.stepsFor({ app: "legacy", cleanInstall: true, legacyVersion: "v2.0.8", closeApps: true, removeApps: [{ id: "a", title: "A" }, { id: "b", title: "B" }] });
+    assert.deepStrictEqual(st.map((x) => x.id), ["connect", "remove", "close", "cert", "upload", "install", "finish"]);
+    assert.strictEqual(st.find((x) => x.id === "install").label, "Clean install Nuvio Legacy v2.0.8 on the TV");
+    assert.deepStrictEqual(samsung.stepsFor({ app: "basic", skipInstall: true, removeApps: [{ id: "a", title: "A" }] }).map((x) => x.id), ["connect", "remove"]);
+    assert.ok(samsung.stepsFor({ app: "basic", skipInstall: true }).some((x) => x.id === "install"), "nothing extra picked: normal setup");
   });
 
   console.log("Samsung buttons (TV side): checks passed");
