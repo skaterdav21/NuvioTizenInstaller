@@ -42,29 +42,30 @@ async function inspect({ ip }) {
   const deviceKey = `samsung-${ip}`;
   const saved = await store.getDevice(deviceKey);
   const certStatus = await handlers.get("certs:status")?.(null).catch(() => ({ tvCount: 0 }));
-  const guessed = variantFromModel(info.model, info.apiModel) || saved?.choices?.legacyVariant || "auto";
+  // Only a hint: setup asks the TV for its Tizen version and uses that. variantPick is a build chosen by hand.
+  const variantHint = variantFromModel(info.model, info.apiModel);
   const age = yearFromModel(info.model, info.apiModel);
-  await store.saveDevice({ id: deviceKey, platform: "samsung", profile: "samsung", ip, name: info.name || "Samsung TV", model: info.model, os: info.os || "Tizen" });
+  await store.saveDevice({ id: deviceKey, platform: "samsung", profile: "samsung", ip, name: info.name || "Samsung TV", model: info.model, os: info.os || "Tizen", variantHint });
   return {
     platform: "samsung", profile: "samsung", ip, deviceKey,
     name: info.name || "Samsung TV", model: info.model, os: info.os || "Tizen",
     devMode: Boolean(ports[26101]),
     reachable: Boolean(ports[8001] || ports[26101]),
     certificateSaved: (certStatus?.tvCount || 0) > 0,
-    variants: VARIANTS,
+    variants: VARIANTS, variantHint, openAfter: saved?.choices?.openAfter !== false,
     // 2017 and older: no Nuvio build runs there, so the UI offers the streaming-stick route instead.
     age,
     tooOld: Boolean(age.year && age.year < 2018) || Boolean(info.legacy),
-    recommendations: { nuvio: "legacy", legacyVariant: guessed, app: saved?.choices?.app || "legacy" },
+    recommendations: { nuvio: "legacy", legacyVariant: saved?.choices?.variantPick || "auto", app: saved?.choices?.app || "legacy" },
     buttons: saved?.choices?.buttons || {}, legacyVersion: saved?.choices?.legacyVersion || "", buttonNames: Object.fromEntries(Object.entries(buttons.BUTTONS).map(([k, b]) => [k, b.label])),
     apps: APPS
   };
 }
 
-const APPS = { legacy: "Nuvio Legacy", basic: "Nuvio Basic", both: "Nuvio Legacy + Nuvio Basic" };
+const APPS = { none: "Don't install Nuvio", legacy: "Nuvio Legacy", basic: "Nuvio Basic", both: "Nuvio Legacy + Nuvio Basic" };
 
 function appChoice(choices) {
-  return ["legacy", "basic", "both"].includes(choices?.app) ? choices.app : "legacy";
+  return ["legacy", "basic", "both", "none"].includes(choices?.app) ? choices.app : "legacy";
 }
 
 /* Clean-up steps: remove the apps she picked, close what's running in the background. */
@@ -76,6 +77,7 @@ function cleanupSteps(choices = {}) {
   return out;
 }
 function extrasOnly(choices) {
+  if (appChoice(choices) === "none") return true;
   return Boolean((choices.skipInstall || choices.buttonsOnly) && (buttons.buttonSteps(choices).length || cleanupSteps(choices).length));
 }
 
@@ -93,7 +95,7 @@ function stepsFor(choices = {}) {
   ];
   if (app === "both") steps.push({ id: "basic", label: "Build and install Nuvio Basic" });
   steps.push(...buttons.buttonSteps(choices));
-  steps.push({ id: "finish", label: app === "legacy" ? "Open Nuvio" : "Open Nuvio Basic" });
+  if (choices.openAfter !== false) steps.push({ id: "finish", label: app === "legacy" ? "Open Nuvio" : "Open Nuvio Basic" });
   return steps;
 }
 
@@ -151,6 +153,7 @@ async function run({ ip, choices }, job) {
   if (extrasOnly(choices)) {
     const steps = Object.fromEntries(stepsFor(choices).map((def) => [def.id, job.step(def.id)]));
     steps.connect.start(`Connecting to ${ip}…`);
+    if (Object.keys(steps).length === 1) { steps.connect.skip("Nothing was picked, so nothing changed on the TV"); return { deviceKey: `samsung-${ip}` }; }
     await runCleanup({ ip, choices }, job, steps);
     await runButtons({ ip, choices }, job, steps);
     if (steps.connect.status !== "done") steps.connect.done("Connected");
@@ -160,7 +163,7 @@ async function run({ ip, choices }, job) {
   }
   const first = app === "basic" ? "basic" : "legacy";
   const steps = Object.fromEntries(stepsFor(choices).map((def) => [def.id, job.step(def.id)]));
-  let current = "connect";
+  let current = "connect", fit = "";
   const begin = (id, detail = "") => {
     const order = stepsFor(choices).map((def) => def.id);
     for (const earlier of order.slice(0, order.indexOf(id))) {
@@ -180,13 +183,13 @@ async function run({ ip, choices }, job) {
         else if (/Samsung sign-in needed|Opening Samsung login/.test(text)) { begin("cert"); steps.cert.waiting("Sign in to Samsung in Chrome, then come back here."); }
         else if (/Creating the Samsung certificate/.test(text)) { begin("cert"); steps.cert.resume("Creating the certificate (30-60s)…"); }
         else if (/certificate created|already saved for this TV|pre-signed package|Signed in \d+s/.test(text)) { begin("cert"); steps.cert.done(/created/.test(text) ? "Created and saved" : "Using the saved one"); }
-        else if (/Using the .* build of Nuvio Legacy|TV reports Tizen/.test(text)) { if (current === "connect") steps.connect.detail(text); }
+        else if (/Using the .* build|TV reports Tizen|did not report its Tizen/.test(text)) { fit = text; if (current === "connect") steps.connect.detail(text); }
         else if (/Downloading .*: (\d+)%/.test(text)) { steps[current].detail(text); }
         else if (/Uploading to TV: (\d+)%/.test(text)) { begin("upload"); const pct = Number(text.match(/(\d+)%/)[1]); steps.upload.progress(pct / 100, text.replace("Uploading to TV: ", "")); }
         else if (/Verified on TV|Upload finished/.test(text)) { begin("upload"); if (/Verified/.test(text)) steps.upload.done(text.replace("Verified on TV: ", "")); }
         else if (/vd_appinstall|pkgcmd/.test(text) && payload?.type === "command") { begin("install", "Installing (native apps can take a few minutes)…"); }
         else if (/Installing on the TV/.test(text)) { begin("install", text); }
-        else if (/was_execute|Launching/.test(text)) { begin("finish"); }
+        else if (/was_execute|Launching/.test(text) && steps.finish) { begin("finish"); }
       }
     }
   };
@@ -201,14 +204,16 @@ async function run({ ip, choices }, job) {
   const result = await handlers.get("installer:run")(event, {
     platform: "samsung",
     action: "install",
-    options: { app: first, ip, mode: "simple", legacyVariant: choices.legacyVariant || "auto", legacyVersion: first === "legacy" ? (choices.legacyVersion || "") : "", cleanInstall: Boolean(choices.cleanInstall), samsungCert: { auto: true }, basicConfig }
+    options: { app: first, ip, mode: "simple", legacyVariant: choices.legacyVariant || "auto", variantHint: (await store.getDevice(`samsung-${ip}`))?.variantHint || "", legacyVersion: first === "legacy" ? (choices.legacyVersion || "") : "", cleanInstall: Boolean(choices.cleanInstall), samsungCert: { auto: true }, basicConfig }
   });
   if (!result?.ok) {
     const failing = Object.values(steps).find((step) => step.status === "running" || step.status === "waiting") || steps[current];
     failing.fail(result?.error || "Install failed");
     throw new Error(result?.error || "Install failed");
   }
-  for (const id of ["connect", "cert", "upload", "install"]) if (steps[id].status !== "done") steps[id].done();
+  for (const id of ["connect", "cert", "upload"]) if (steps[id].status !== "done") steps[id].done();
+  /* Say which build went on and why, e.g. "TV reports Tizen 5.0; using the Tizen 4 / 5 / 5.5 build." */
+  if (first === "legacy" && fit) steps.install.done(fit); else if (steps.install.status !== "done") steps.install.done();
   for (const def of cleanupSteps(choices)) if (steps[def.id].status === "pending") steps[def.id].skip();
 
   // Both: Nuvio Basic goes on second, over the connection and certificate that just worked.
@@ -235,14 +240,14 @@ async function run({ ip, choices }, job) {
 
   const launchApp = app === "legacy" ? "legacy" : "basic";
   const name = launchApp === "basic" ? "Nuvio Basic" : "Nuvio";
-  if (steps.finish.status !== "done") {
+  if (steps.finish && steps.finish.status !== "done") {
     begin("finish", `Opening ${name}…`);
     const launched = await handlers.get("installer:run")({ sender: { send: (_c, p) => job.log(String(p?.text || "")) } }, {
       platform: "samsung", action: "launch", options: { app: launchApp, ip, mode: "simple", samsungCert: { auto: true } }
     }).catch(() => null);
     steps.finish.done(launched?.ok ? `${name} is opening on the TV` : `Installed. Open ${name} from the TV's apps.`);
   }
-  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant, legacyVersion: choices.legacyVersion || "", app, buttons: keptButtons(choices) } });
+  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { variantPick: choices.legacyVariant && choices.legacyVariant !== "auto" ? choices.legacyVariant : "", openAfter: choices.openAfter !== false, legacyVersion: choices.legacyVersion || "", app, buttons: keptButtons(choices) } });
   return { deviceKey: `samsung-${ip}` };
 }
 

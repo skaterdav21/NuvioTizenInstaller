@@ -221,7 +221,20 @@ var Detail = {
     if (/cached|\[(rd|tb|ad|pm)\+\]|⚡/i.test(t)) sc += 25;
     return sc;
   },
-  gotStreams: function (all) {
+  /* English only: names a foreign language (or shows a foreign flag) and nothing says English or multi. */
+  foreign: function (s) {
+    var t = ((s.name || '') + ' ' + (s.title || s.description || '')).replace(/['\u2019]/g, ''), names = [Detail.meta && Detail.meta.name], i;
+    for (i = 0; i < names.length; i++) {
+      var w = String(names[i] || '').replace(/['\u2019]/g, '').match(/[A-Za-z0-9]+/g);
+      if (w && w.join('').length > 2) t = t.replace(new RegExp('(^|[^A-Za-z0-9])' + w.join('[^A-Za-z0-9]{1,3}') + '(?![A-Za-z0-9])', 'ig'), '$1 ');
+    }
+    t = t.replace(/\b[a-z]{2,12}[ ._-]?(subs?|subbed|subtitles?)\b/ig, ' ');
+    if (/\b(ENG|ENGLISH|MULTI|DUAL)\b/i.test(t) || /\uD83C\uDDEC\uD83C\uDDE7|\uD83C\uDDFA\uD83C\uDDF8/.test(t)) return false;
+    return /\uD83C[\uDDE6-\uDDFF]\uD83C[\uDDE6-\uDDFF]/.test(t) ||
+      /\b(ITA|ITALIAN|FRENCH|TRUEFRENCH|VFF|VFQ|VOSTFR|GERMAN|ESP|SPANISH|LATINO|CASTELLANO|RUS|RUSSIAN|HINDI|TAMIL|TELUGU|KOREAN|JPN|JAPANESE|PORTUGUESE|PT-?BR|DUBLADO|POLISH|TURKISH|ARABIC|CHINESE|UKR|CZE|CZECH|HUNGARIAN|DUTCH|SWEDISH|GREEK|HEBREW|THAI)\b/i.test(t) ||
+      /\b(FRE|GER|SPA|LAT|HIN|TAM|TEL|KOR|POR|POL|PL|TUR|ARA|CHI|HUN|NL)\b/.test(t);
+  },
+  gotStreams: function (all, any) {
     if (!all.length) {
       var why = (CFG.phoneRelay && Net.phoneOk === false) ? 'No streams. Open TV Setup on your phone (Older Samsung, Start sync) so it can look them up, then try again.' : 'No playable streams found';
       Detail.list = [{ label: why, head: true }];
@@ -232,11 +245,18 @@ var Detail = {
     }
     for (var i = 0; i < all.length; i++) all[i]._sc = Detail.score(all[i]);
     all.sort(function (a, b) { return b._sc - a._sc; });
-    Detail.list = [{ label: all.length + ' streams, best match for this TV first', head: true }];
+    var full = all, hidden = 0;
+    if (!any) {
+      all = [];
+      for (var x = 0; x < full.length; x++) if (!Detail.foreign(full[x])) all.push(full[x]);
+      hidden = full.length - all.length;
+    }
+    Detail.list = [{ label: all.length ? all.length + ' streams, best match for this TV first' : 'No English streams found', head: true }];
     for (var k = 0; k < all.length && k < 60; k++) {
       var s = all[k], lbl = ((s.name || '').replace(/\n/g, ' ') + '  ' + (s.title || s.description || '').replace(/\n/g, ' ')).substring(0, 110);
       Detail.list.push({ label: lbl, stream: s });
     }
+    if (hidden) Detail.list.push({ label: 'Show ' + hidden + ' in other languages', others: full });
     Detail.f = 1; Detail.paint();
   },
   paint: function () {
@@ -265,6 +285,7 @@ var Detail = {
       var it = Detail.list[Detail.f]; if (!it || it.head) return;
       if (Detail.mode === 'seasons') Detail.episodes(it.season);
       else if (Detail.mode === 'eps') Detail.streams(it.id, Detail.meta.name + ' ' + it.ep);
+      else if (it.others) Detail.gotStreams(it.others, true);
       else if (it.stream) Player.play(it.stream.url, Detail.epTitle || Detail.meta.name);
     }
   }

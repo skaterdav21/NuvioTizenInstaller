@@ -590,12 +590,12 @@ async function connectNow() {
 }
 
 function defaultChoices(s) {
-  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy", buttons: { ...(s.buttons || {}) }, skipInstall: false, legacyVersion: s.legacyVersion || "", cleanInstall: false, closeApps: false, removeApps: [] };
-  if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", takeHome: true, homeOnly: true, bootHome: false, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
-  if (s.platform === "lg") return { nuvio: s.installed?.nuvioVersion ? "default" : "default", home: true, homeOnly: true, bootHome: false };
+  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy", buttons: { ...(s.buttons || {}) }, openAfter: s.openAfter !== false, legacyVersion: s.legacyVersion || "", cleanInstall: false, closeApps: false, removeApps: [] };
+  if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", home: s.last?.home !== false, openAfter: s.last?.openAfter !== false, takeHome: true, homeOnly: true, bootHome: false, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
+  if (s.platform === "lg") return { nuvio: "default", home: s.last?.home !== false, renew: s.last?.renew !== false, openAfter: s.last?.openAfter !== false, homeOnly: true, bootHome: false };
   const selected = s.debloat.categories.flatMap((c) => c.items.filter((i) => i.selected).map((i) => i.pkg));
   const hz = state.info?.settings?.horizon || {};
-  return { nuvio: s.recommendations.nuvio, homeMode: s.recommendations.homeMode, homeStyle: s.recommendations.homeStyle || "clean", debloat: selected, speed: true, smarttube: false, replaceIncompatible: false, dnsBlock: Boolean(hz.nextdnsId) };
+  return { nuvio: s.recommendations.nuvio, homeMode: s.last?.homeMode === "none" ? "none" : s.recommendations.homeMode, homeStyle: s.recommendations.homeStyle || "clean", debloat: selected, speed: s.last?.speed !== false, smarttube: false, replaceIncompatible: false, dnsBlock: Boolean(hz.nextdnsId) };
 }
 
 function radio(name, value, current, title, desc, recommended) {
@@ -607,6 +607,8 @@ function toggle(name, checked, title, desc) {
 
 function viewPlan() {
   const s = state.summary; const c = state.choices;
+  /* Redrawing must not lose what's typed in the Nuvio Basic panel. */
+  { const keep = state.basicCfg && basicCollect(); if (keep) Object.assign(state.basicCfg, keep); }
   let body = `<h2>${esc(s.name)}</h2><p class="lede">${esc([s.os, s.memMb ? `${(s.memMb / 1024).toFixed(1)} GB RAM` : "", s.freeMb ? `${(s.freeMb / 1024).toFixed(1)} GB free` : ""].filter(Boolean).join(", "))}</p>`;
   if (s.platform === "android") {
     const rec = s.recommendations;
@@ -621,18 +623,18 @@ function viewPlan() {
       ${radio("nuvio", "skip", c.nuvio, has ? "Keep the installed one" : "Don't install Nuvio", "")}
       ${has ? toggle("replace", c.replaceIncompatible, "Replace a differently signed Nuvio", "Only if the installed one is a different build. Its settings are reset.") : ""}</div>`;
     const homeOptions = s.isFire ? ((s.sdk && s.sdk < 26) ? `<div class="opt"><span class="d">Fire OS 6 is too old for the clean screen. Everything else still applies.</span></div>` :
-      radio("home", "redirect", c.homeMode, "Home button opens the clean screen", `Fire TV won't let another app replace its home, so Amazon's stays installed underneath and the clean screen covers it. ${s.fireOs >= 8 ? "It can flash for a moment." : "On Fire OS 7 it can show for a second or two first."}`, true) +
-      radio("home", "none", c.homeMode, "Keep Amazon's home screen", "")) :
+      radio("home", "redirect", c.homeMode, "Home button opens the clean screen", `Fire TV won't let another app replace its home, so Amazon's stays installed underneath and the clean screen covers it. ${s.fireOs >= 8 ? "It can flash for a moment." : "On Fire OS 7 it can show for a second or two first."}`, true)) :
       (s.sdk && s.sdk < 26) ? `<div class="opt"><span class="d">This TV is older than Android 8, which the clean home screen needs.</span></div>` :
       radio("home", "replace", c.homeMode, "Replace the home screen", s.isGoogleTv ? "Turns off Google TV's home. Casting from phones can stop working on Google TV." : "Turns off the stock home. Undo brings it back.", rec.homeMode === "replace") +
-      radio("home", "redirect", c.homeMode, "Home button opens the clean screen", "Keeps the stock home and casting working behind it.", rec.homeMode === "redirect") +
-      radio("home", "none", c.homeMode, "Leave the home screen alone", "");
+      radio("home", "redirect", c.homeMode, "Home button opens the clean screen", "Keeps the stock home and casting working behind it.", rec.homeMode === "redirect");
     const hz = state.info?.settings?.horizon || {};
     const canHome = !(s.sdk && s.sdk < 26);
     if (s.isFire) c.homeStyle = "clean";
-    const styleOptions = canHome && s.isFire ? radio("style", "clean", "clean", "Minimal (CleanYourTV)", "Your apps in a tidy grid with Nuvio first. Horizon Home isn't offered on Fire TV.", true) : canHome ? radio("style", "horizon", c.homeStyle, "Horizon Home", `Artwork backdrop, Nuvio's Continue Watching, a Live TV guide, memory and weather in the top bar. About 160 MB.${c.nuvio === "nuvio-launcher" || c.nuvio === "nuvio-legacy-android" ? " This Nuvio doesn't share Continue Watching; official Nuvio and Nuvio ReSeq do." : ""}${!hz.m3u ? " Add your IPTV playlist in Settings for your own channels in the guide." : ""}${!hz.tmdb ? " Add a TMDB key in Settings for artwork." : ""}`, rec.homeStyle === "horizon") +
-      radio("style", "clean", c.homeStyle, "Minimal (CleanYourTV)", "Just your apps in a tidy grid with Nuvio first. Lightest on memory.", rec.homeStyle === "clean") : "";
-    body += `<div class="group"><div class="head"><b>Home screen</b><span class="muted">no ads, Nuvio first</span></div>${styleOptions}${canHome ? `<div class="opt" style="padding-bottom:0"><span class="d">How it takes over Home</span></div>` : ""}${homeOptions}</div>`;
+    const wantHome = canHome && c.homeMode !== "none", styleNow = wantHome ? c.homeStyle : "none";
+    const noHome = canHome ? radio("style", "none", styleNow, "No home screen", s.isFire ? "Keep Amazon's home exactly as it is." : "Keep the TV's own home screen exactly as it is.") : "";
+    const styleOptions = noHome + (canHome && s.isFire ? radio("style", "clean", styleNow, "Minimal (CleanYourTV)", "Your apps in a tidy grid with Nuvio first. Horizon Home isn't offered on Fire TV.", true) : canHome ? radio("style", "horizon", styleNow, "Horizon Home", `Artwork backdrop, Nuvio's Continue Watching, a Live TV guide, memory and weather in the top bar. About 160 MB.${c.nuvio === "nuvio-launcher" || c.nuvio === "nuvio-legacy-android" ? " This Nuvio doesn't share Continue Watching; official Nuvio and Nuvio ReSeq do." : ""}${!hz.m3u ? " Add your IPTV playlist in Settings for your own channels in the guide." : ""}${!hz.tmdb ? " Add a TMDB key in Settings for artwork." : ""}`, rec.homeStyle === "horizon") +
+      radio("style", "clean", styleNow, "Minimal (CleanYourTV)", "Just your apps in a tidy grid with Nuvio first. Lightest on memory.", rec.homeStyle === "clean") : "");
+    body += `<div class="group"><div class="head"><b>Home screen</b><span class="muted">optional</span></div>${styleOptions}${wantHome ? `<div class="opt" style="padding-bottom:0"><span class="d">How it takes over Home</span></div>` : ""}${wantHome || !canHome ? homeOptions : ""}</div>`;
     if (canHome && c.homeStyle === "clean" && c.homeMode !== "none") {
       if (!c.look) c.look = "cleanyourtv";
       body += `<div class="group"><div class="head"><b>Look</b><span class="muted">wallpaper, dock and effects</span></div>${lookGallery(c.look)}
@@ -640,12 +642,14 @@ function viewPlan() {
     }
     const d = s.debloat; const count = c.debloat.length;
     body += `<div class="group"><div class="head"><b>Ads, tracking & bloat</b></div>
+      ${d.total ? toggle("debloat", count > 0, "Turn off ads, tracking and bloat", "") : ""}
       <div class="opt" id="review"><span class="grow"><span class="t">${count} of ${d.total} will be turned off</span>
       <span class="d">${d.matched ? `From the tested list for ${esc(d.matched.tv)}${d.matched.exact ? "" : " (closest match)"}.` : d.total ? "No tested list for this exact model, so only what similar TVs agree on." : "Nothing to remove on this TV."} Turned off, not deleted. Undo turns everything back on.</span></span>
       ${d.total ? `<button class="link" id="review-btn">Review</button>` : ""}</div></div>`;
     body += `<div class="group">${hz.nextdnsId ? toggle("dns", c.dnsBlock, "Block ads in every app (NextDNS)", `Points the TV's private DNS at your NextDNS profile ${esc(hz.nextdnsId)}. Undo puts it back.`) : ""}${toggle("speed", c.speed, "Speed tweaks", "Quicker animations, and apps pre-compiled so they open faster.")}
       ${toggle("smarttube", c.smarttube, "Add SmartTube", "YouTube without ads, made for TV remotes.")}</div>`;
     if (c.nuvio === "nuvio-legacy-android") body += nuvioTips();
+    else if (c.nuvio !== "skip") body += androidTips();
     if (s.undoAvailable) body += `<button class="btn full" id="undo-btn">Undo earlier changes on this TV</button>`;
     if (s.adbOpenWithoutPrompt) body += `<p class="small" style="color:var(--yellow)">This TV lets any device on the network connect without asking. Turn off network debugging when you're done.</p>`;
   } else if (s.platform === "samsung" && s.tooOld) {
@@ -655,33 +659,40 @@ function viewPlan() {
     return;
   } else if (s.platform === "samsung") {
     const app = c.app || "legacy";
-    body += `<div class="group"><div class="head"><b>Which Nuvio</b></div>
+    body += `<div class="group"><div class="head"><b>Which Nuvio</b><span class="muted">optional</span></div>
       ${radio("sapp", "legacy", app, "Nuvio Legacy", "The full native app. Signs in with your Nuvio account, so addons, library and Continue Watching sync.", s.recommendations.app === "legacy")}
       ${radio("sapp", "basic", app, "Nuvio Basic", "Simple and steady, and quick on older TVs. Always plays the next episode of the show you're watching, picks a normal 1080p English source, skips files Samsung TVs can't play (Dolby Vision only, DTS, TrueHD), and moves to another source if one won't start. Can share Continue Watching with your Nuvio account, and has a phone remote.", s.recommendations.app === "basic")}
-      ${radio("sapp", "both", app, "Both", "Nuvio Basic for everyday watching, Nuvio Legacy kept for your account. Two apps in the TV's app bar.", s.recommendations.app === "both")}</div>`;
-    if (app !== "legacy") body += basicPanel();
+      ${radio("sapp", "both", app, "Both", "Nuvio Basic for everyday watching, Nuvio Legacy kept for your account. Two apps in the TV's app bar.", s.recommendations.app === "both")}
+      ${radio("sapp", "none", app, "Don't install Nuvio", "Leaves Nuvio on the TV as it is. Only does what you turn on below.")}
+      ${app !== "none" ? toggle("openafter", c.openAfter, "Open it when setup finishes", "") : ""}</div>`;
+    if (app === "basic" || app === "both") body += basicPanel();
     body += buttonsPanel(s, c) + cleanupPanel(s, c);
-    if (app !== "basic") body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
-      <label class="opt"><span class="grow"><span class="t">TV generation</span><span class="d">Picked from the model. Change it if setup says the build doesn't fit.</span>
+    if (app === "legacy" || app === "both") body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
+      <label class="opt"><span class="grow"><span class="t">TV generation</span><span class="d">Each generation needs its own build. On automatic, setup asks the TV which Tizen version it runs and installs the build made for it.${s.variantHint && s.variants[s.variantHint] ? ` Going by the model number, this is a ${esc(s.variants[s.variantHint])}.` : ""} Only change this if Nuvio won't install or open.</span>
       <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label>
       ${legacyVersionPicker(c)}</div>`;
     body += `<p class="small muted">${s.certificateSaved ? "A Samsung certificate is saved on this phone, so sign-in should be skipped." : "First time on this TV: you'll sign in to a Samsung account once, in ${BROWSER}. The certificate is saved for future updates."}</p>
-      ${quickAccess("samsung", app === "legacy" ? "Nuvio" : "Nuvio Basic")}${app !== "basic" ? nuvioTips() : ""}${checklist("samsung")}`;
+      ${app !== "none" ? quickAccess("samsung", app === "legacy" ? "Nuvio" : "Nuvio Basic") : ""}${app === "legacy" || app === "both" ? nuvioTips() : ""}${checklist("samsung")}`;
   } else if (s.platform === "lg" && s.rootMode) {
     const sc = c.shortcuts;
-    const scOpt = (key, label) => `<label class="field"><span>${label} button</span><select data-sc="${key}">
-      <option value="" ${!sc[key] ? "selected" : ""}>Keep as it is</option><option value="nuvio" ${sc[key] === "nuvio" ? "selected" : ""}>Open Nuvio</option><option value="home" ${sc[key] === "home" ? "selected" : ""}>Open TV Home</option></select></label>`;
+    const scOpt = (key, label) => `<label class="field" style="padding:8px 16px 0"><span>${label} button</span><select data-sc="${key}">
+      <option value="" ${!sc[key] ? "selected" : ""}>Keep as it is</option><option value="nuvio" ${sc[key] === "nuvio" ? "selected" : ""}>Open Nuvio</option>${c.home ? `<option value="home" ${sc[key] === "home" ? "selected" : ""}>Open TV Home</option>` : ""}</select></label>`;
     body += `<div class="verdict ok"><b>Rooted${s.firmware ? `, firmware ${esc(s.firmware)}` : ""}</b><span class="small muted">Connected as root through Homebrew Channel. ${s.installed.inputHook ? `LG Input Hook ${esc(s.installed.inputHook)} is installed.` : "LG Input Hook gets installed for the Home button."}</span></div>
       <div class="group"><div class="head"><b>Nuvio Legacy</b>${s.installed.nuvioVersion ? `<span class="muted">installed: ${esc(s.installed.nuvioVersion)}</span>` : ""}</div>
         ${radio("lgvar", "default", c.nuvio, "Standard build", "Right for most LG TVs.", !s.installed.nuvioVersion)}
         ${radio("lgvar", "highcache", c.nuvio, "High-cache build", "300 MB texture cache for TVs with more memory.")}
-        ${radio("lgvar", "skip", c.nuvio, "Don't reinstall", "Keep the Nuvio that's on the TV.", Boolean(s.installed.nuvioVersion))}</div>
-      <div class="group"><div class="head"><b>Take over Home</b><span class="muted">${s.takeover?.home ? "Home already opens TV Home" : "LG's home bar, gone"}</span></div>
+        ${radio("lgvar", "skip", c.nuvio, s.installed.nuvioVersion ? "Don't reinstall" : "Don't install Nuvio", s.installed.nuvioVersion ? "Keep the Nuvio that's on the TV." : "", Boolean(s.installed.nuvioVersion))}</div>
+      <div class="group"><div class="head"><b>Home screen</b><span class="muted">${s.takeover?.home ? "Home already opens TV Home" : "optional"}</span></div>
+        ${radio("lghomepick", "none", c.home ? "tvhome" : "none", "No home screen", "Keep LG's home, the Home button and power-on exactly as they are.")}
+        ${radio("lghomepick", "tvhome", c.home ? "tvhome" : "none", "TV Home", "Nuvio first, then your apps and inputs, no ads.", true)}</div>
+      ${c.home ? `<div class="group"><div class="head"><b>Take over Home</b></div>
         ${toggle("takehome", c.takeHome, "Home button opens TV Home", "TV Home (Nuvio first, your apps and inputs, no ads) replaces LG's home bar. Hold Home or use Settings to reach LG's menus.")}
         ${toggle("lghomeonly", c.homeOnly, "Only open TV Home when I press Home", "It won't pop up at power-on or when you leave an app or switch inputs. The TV stays on whatever was last on screen, like your streaming box.")}
-        ${c.homeOnly ? "" : toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "Starts about 20 seconds after power-on, once webOS has settled. This also covers your HDMI box if it was on.")}
+        ${c.homeOnly ? "" : toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "Starts about 20 seconds after power-on, once webOS has settled. This also covers your HDMI box if it was on.")}</div>` : ""}
+      <div class="group"><div class="head"><b>Remote buttons</b><span class="muted">optional</span></div>
         ${scOpt("netflix", "Netflix")}${scOpt("prime", "Prime Video")}${scOpt("disney", "Disney+")}
-        <div class="opt"><span class="d">Magic Remote button IDs. A different remote can be learnt from the TV's page after this runs.</span></div></div>
+        <div class="opt"><span class="d">Magic Remote button IDs. A different remote can be learnt from the TV's page after this runs.</span></div>
+        ${c.home || c.nuvio !== "skip" ? toggle("openafter", c.openAfter, `Open ${c.home ? "TV Home" : "Nuvio"} when setup finishes`, "") : ""}</div>
       ${nuvioTips()}`;
   } else if (s.platform === "lg") {
     const ro = s.rootOutlook;
@@ -689,28 +700,46 @@ function viewPlan() {
     body += `<div class="group"><div class="head"><b>Nuvio Legacy</b>${s.installed.nuvioVersion ? `<span class="muted">installed: ${esc(s.installed.nuvioVersion)}</span>` : ""}</div>
       ${radio("lgvar", "default", c.nuvio, "Standard build", "Right for most LG TVs.", true)}
       ${radio("lgvar", "highcache", c.nuvio, "High-cache build", "300 MB texture cache for TVs with more memory. Smoother poster scrolling.")}
-      ${radio("lgvar", "skip", c.nuvio, "Don't reinstall", "Just extend Developer Mode and open Nuvio.")}</div>
+      ${radio("lgvar", "skip", c.nuvio, s.installed.nuvioVersion ? "Don't reinstall" : "Don't install Nuvio", "")}</div>
       <div class="group"><div class="head"><b>Clean home screen</b><span class="muted">${s.installed?.home ? "TV Home is installed; this updates it" : "Nuvio first, only your apps, no ads"}</span></div>
-        ${toggle("lghome", c.home, "Install TV Home", "A home screen built from the apps on this TV, plus your HDMI inputs. Opens at the end of setup.")}
-        ${toggle("lghomeonly", c.homeOnly, "Only open TV Home when I press Home", "It won't pop up at power-on or when you leave an app or switch inputs. The TV stays on whatever was last on screen, like your streaming box.")}
+        ${radio("lghomepick", "none", c.home ? "tvhome" : "none", "No home screen", "Keep LG's home exactly as it is.")}
+        ${radio("lghomepick", "tvhome", c.home ? "tvhome" : "none", "TV Home", "A home screen built from the apps on this TV, plus your HDMI inputs.", true)}
+        ${!c.home ? "" : `${toggle("lghomeonly", c.homeOnly, "Only open TV Home when I press Home", "It won't pop up at power-on or when you leave an app or switch inputs. The TV stays on whatever was last on screen, like your streaming box.")}
         ${s.rooted ? (c.homeOnly ? "" : toggle("lgboot", c.bootHome, "Open TV Home when the TV turns on", "This TV is rooted, so TV Home can start itself after power-on. This also covers your HDMI box if it was on."))
-          : `<div class="opt"><span class="d">LG only lets the Home button open its own screen unless the TV is rooted. The two settings below put TV Home one press away instead.</span></div>`}
+          : `<div class="opt"><span class="d">LG only lets the Home button open its own screen unless the TV is rooted. The two settings below put TV Home one press away instead.</span></div>`}`}
       </div>
-      ${s.rooted ? "" : `<h3>Make TV Home one press away</h3><ol class="howto">
+      <div class="group"><div class="head"><b>Finishing up</b></div>
+        ${toggle("renew", c.renew, "Keep Developer Mode from expiring", "LG ends it after about 50 hours, and Nuvio and TV Home stop opening. With this on, setup extends it now and this app does it again each time you open it.")}
+        ${toggle("openafter", c.openAfter, `Open ${c.home ? "TV Home" : "Nuvio"} when setup finishes`, "")}</div>
+      ${s.rooted || !c.home ? "" : `<h3>Make TV Home one press away</h3><ol class="howto">
         <li><span>Press <b>Home</b>, open the app list's <b>Edit</b> mode, and move <b>TV Home</b> to the first spot.</span></li>
         <li><span>Open <b>TV Home</b>, then <b>hold the 1 key</b> on the remote and choose <b>Register</b> (Quick Access). From then on, holding 1 opens it from anywhere.</span></li>
         <li><span>Settings → General → System → Additional Settings → Home Settings: turn off <b>Home Auto Launch</b> so LG's home doesn't pop up at power-on.</span></li></ol>`}
       ${nuvioTips()}
-      <p class="small muted">LG ends Developer Mode after about 50 hours unless it's extended. Apps like Nuvio and TV Home stop opening when it lapses, so this app extends it for this TV every time you open it.</p>
       ${checklist("lg")}`;
   }
   $("view").innerHTML = body;
   bindPlan();
-  if (s.platform === "samsung" && c.skipInstall && (Object.values(c.buttons || {}).some(Boolean) || (c.removeApps || []).length || c.closeApps)) setDock("Clean up", "About a minute", startRun, { pulse: true });
+  if (nothingPicked(s, c)) setDock("Nothing picked", "Every step is off. Turn on what you want.", () => toast("Every step is off. Turn on at least one."), { enabled: false });
+  else if (s.platform === "samsung" && c.app === "none") setDock("Start setup", "About a minute", startRun, { pulse: true });
   else setDock("Start setup", s.platform === "android" ? estimate() : "About 2 to 4 minutes", startRun, { pulse: true });
 }
 
-const ENGLISH_FIRST = "^(?!.*\\b(ITA|ITALIAN|FRE|FRENCH|TRUEFRENCH|VFF|VOSTFR|GER|GERMAN|DEU|SPA|ESP|SPANISH|LATINO|CASTELLANO|RUS|RUSSIAN|HIN|HINDI|TAM|TAMIL|TEL|TELUGU|KOR|KOREAN|JPN|POR|PT-?BR|DUBLADO|POL|POLISH|TUR|TURKISH|ARA|ARABIC|CHI|CHINESE|UKR|CZE|HUN|NL|DUTCH)\\b)";
+/* Every step is optional, so say so when all of them are off. Buttons kept from last time don't count. */
+function nothingPicked(s, c) {
+  if (s.platform === "samsung") {
+    const buttons = Object.entries(c.buttons || {}).some(([k, v]) => v && v !== ((s.buttons || {})[k] || ""));
+    return c.app === "none" && !buttons && !(c.removeApps || []).length && !c.closeApps;
+  }
+  if (s.rootMode) return c.nuvio === "skip" && !c.home && !Object.values(c.shortcuts || {}).includes("nuvio");
+  if (s.platform === "lg") return c.nuvio === "skip" && !c.home && !c.renew && !c.openAfter;
+  return c.nuvio === "skip" && c.homeMode === "none" && !c.debloat.length && !c.speed && !c.smarttube && !c.dnsBlock;
+}
+
+/* English only, for Nuvio's own source filter: passes when nothing names another language, or when English
+   (or multi-audio) is named too. [\s\S] because addons put languages and flags on later lines. */
+const FOREIGN_FLAGS = ["IT", "FR", "ES", "MX", "DE", "RU", "IN", "PT", "BR", "PL", "TR", "KR", "JP", "CN", "UA", "NL"].map((cc) => String.fromCodePoint(...[...cc].map((ch) => 0x1F1A5 + ch.charCodeAt(0)))).join("|");
+const ENGLISH_ONLY = "^(?:(?=[\\s\\S]*(🇬🇧|🇺🇸|\\bENG\\b|English|\\bMULTI\\b|\\bDUAL\\b))|(?![\\s\\S]*(\\bITA\\b|Italian|French|VOSTFR|\\bVFF\\b|German|\\bESP\\b|Spanish|Latino|Castellano|\\bRUS\\b|Russian|Hindi|Tamil|Telugu|Korean|Japanese|Portuguese|PT-?BR|Dublado|Polish|Turkish|Arabic|Chinese|\\bUKR\\b|Czech|Hungarian|Dutch|" + FOREIGN_FLAGS + ")))";
 // ---- Nuvio Basic (Samsung): addon links and picks, saved on the phone and written into the app at setup.
 function basicPanel() {
   if (!state.basicCfg) {
@@ -725,7 +754,7 @@ function basicPanel() {
     ${b.extras?.length ? `<div class="opt" style="padding-bottom:0"><span class="t">More scrapers</span></div>` + b.extras.map((x) => toggle(`nb-x-${x.id}`, x.on, x.name, x.available ? `${x.note}. Uses the debrid key from your Torrentio link.` : "Needs a Torrentio link with a debrid key above.")).join("") : ""}
     ${radio("nb-res", "1080", String(b.maxRes), "1080p", "Picks a 1080p source. Best for most TVs and Wi-Fi.", true)}
     ${radio("nb-res", "2160", String(b.maxRes), "4K", "Picks 4K when there is one, 1080p otherwise. Big files.", false)}
-    ${toggle("nb-lang", b.lang !== "any", "English first", "English audio: foreign-language releases go to the bottom, and multi-language files switch to the English track.")}
+    ${toggle("nb-lang", b.lang !== "any", "English only", "Never plays a foreign-language release by itself, even when it's the only one. Multi-language files use the English track. Choose source on the TV still lists the rest at the bottom.")}
     ${toggle("nb-subs", b.subs !== "off", "English subtitles on", "Uses the file's own English subtitles, or finds English ones online. Green on the remote turns them off.")}
     ${toggle("nb-next", b.autoNext, "Play the next episode automatically", "A countdown in the last 20 seconds, then the next episode starts by itself.")}
   </div>
@@ -769,7 +798,7 @@ function basicCollect() {
   if (!$("nb-addons")) return null;
   return {
     streamAddons: $("nb-addons").value.split(/\s+/).filter(Boolean),
-    maxRes: Number(document.querySelector('input[name="nb-res"]:checked')?.value || 2160),
+    maxRes: Number(document.querySelector('input[name="nb-res"]:checked')?.value || 1080),
     lang: document.querySelector('input[name="nb-lang"]')?.checked === false ? "any" : "en",
     autoNext: document.querySelector('input[name="nb-next"]')?.checked !== false,
     subs: document.querySelector('input[name="nb-subs"]')?.checked === false ? "off" : "eng",
@@ -821,13 +850,11 @@ function legacyVersionPicker(c) {
 /* Clean up and speed up: clean reinstall, remove apps, close background apps, and tips. */
 function cleanupPanel(s, c) {
   const n = (c.removeApps || []).length;
-  const extras = n || c.closeApps || Object.values(c.buttons || {}).some(Boolean);
-  return `<div class="group"><div class="head"><b>Clean up and speed up</b></div>
-    ${toggle("clean", c.cleanInstall, "Clean install Nuvio", "Removes it from the TV first, with its saved data, then installs fresh. Fixes crashes after an update. You'll sign in to your Nuvio account again.")}
+  return `<div class="group"><div class="head"><b>Clean up and speed up</b><span class="muted">optional</span></div>
+    ${(c.app || "legacy") === "none" ? "" : toggle("clean", c.cleanInstall, "Clean install Nuvio", "Removes it from the TV first, with its saved data, then installs fresh. Fixes crashes after an update. You'll sign in to your Nuvio account again.")}
     ${toggle("closeapps", c.closeApps, "Close apps running in the background", "Samsung keeps apps you've opened in memory. Closing them gives Nuvio more room on older TVs.")}
     <div class="opt"><span class="grow"><span class="t">Remove apps</span><span class="d">${n ? esc(c.removeApps.map((a) => a.title).join(", ")) : "Apps she never uses take storage and some start in the background."}</span>
       <button class="btn" id="pick-remove" style="margin-top:10px">${n ? `Change (${n} picked)` : "Choose apps to remove"}</button></span></div>
-    ${extras ? toggle("skip", c.skipInstall, "Skip reinstalling Nuvio this time", "Only does the clean-up and remote buttons. About a minute.") : ""}
     <div class="opt"><span class="d"><b>Also worth doing:</b> restart the TV now and then by holding <b>Power</b> on the remote until the Samsung logo shows; that clears its memory properly. On 2020 and newer TVs, Settings → Support → <b>Device Care</b> → Start Device Care does a similar clean-up.</span></div></div>`;
 }
 
@@ -858,14 +885,20 @@ function quickAccess(kind, appName = "Nuvio") {
       <li><span>Same page: turn off <b>Autorun Smart Hub</b>, so the Home bar doesn't pop up over it at power-on.</span></li></ol>`;
 }
 function nuvioTips() {
-  return `<h3>Recommended Nuvio settings</h3><p class="small muted">Set these in Nuvio Legacy's own Settings with the remote. They work around its wrong-episode autoplay, 4K picks and foreign-language picks.</p>
+  return `<h3>Recommended Nuvio settings</h3><p class="small muted">Set these in Nuvio Legacy's own Settings with the remote. They work around its wrong-episode autoplay and 4K picks, and keep it to English.</p>
     <ol class="howto tips">
       <li><span><b>Quality</b>: 1080p. It's the ceiling for the sources Nuvio picks, so it stops reaching for 4K files the TV struggles with.</span></li>
       <li><span><b>Preload video</b>: Off, and <b>Prepare the source when a title opens</b>: Off. Turn them back on after the next Nuvio update.</span></li>
-      <li><span><b>Audio language</b>: English, and turn on <b>Prefer audio language</b>.</span></li>
-      <li><span><b>Source filters → Filter sources by name (regex)</b>: set to <b>Prefer</b> and enter this pattern. <button class="link" id="copy-regex">Copy</button><br><code>${esc(ENGLISH_FIRST)}</code></span></li></ol>`;
+      <li><span><b>Audio language</b>: English, and turn on <b>Prefer audio language</b>. <b>Subtitle language</b>: English.</span></li>
+      <li><span><b>Source filters → Filter sources by name (regex)</b>: set to <b>Require</b> and enter this pattern. Then nothing foreign-only plays by itself. <button class="link" id="copy-regex">Copy</button><br><code>${esc(ENGLISH_ONLY)}</code><br>If a title with a language in its name (The Italian Job) finds nothing, pick a source by hand.</span></li></ol>`;
 }
-document.addEventListener("click", (e) => { if (e.target.id === "copy-regex") { bridge?.copyText(ENGLISH_FIRST); toast("Pattern copied"); } });
+function androidTips() {
+  return `<h3>English only in Nuvio</h3><p class="small muted">Set these in Nuvio on the TV, under Settings → Playback. They're saved in the app, so setup can't change them for you.</p>
+    <ol class="howto tips">
+      <li><span><b>Preferred Audio Language</b>: English. Under subtitles, <b>Preferred Language</b>: English, and turn on <b>Show Only Preferred Languages</b>.</span></li>
+      <li><span><b>Auto Stream Selection</b>: <b>Auto-play regex match</b>, then enter this <b>Regex Pattern</b>. Sources that name another language then never play by themselves. <button class="link" id="copy-regex">Copy</button><br><code>${esc(ENGLISH_ONLY)}</code></span></li></ol>`;
+}
+document.addEventListener("click", (e) => { if (e.target.id === "copy-regex") { bridge?.copyText(ENGLISH_ONLY); toast("Pattern copied"); } });
 
 function checklist(kind) {
   return `<h3>Turn off ads in the TV's settings</h3><p class="small muted">This TV doesn't let apps change these, so here's where they are. Two minutes with the remote.</p>
@@ -889,18 +922,28 @@ function bindPlan() {
     c.nuvio = el.value; if (c.openOnStart) c.openOnStart = nuvioPkgFor(c.nuvio, state.summary); render();
   });
   document.querySelectorAll('input[name="home"]').forEach((el) => el.onchange = () => { c.homeMode = el.value; });
-  document.querySelectorAll('input[name="style"]').forEach((el) => el.onchange = () => { c.homeStyle = el.value; render(); });
-  document.querySelectorAll('input[name="lgvar"]').forEach((el) => el.onchange = () => { c.nuvio = el.value; });
-  { const el = document.querySelector('input[name="lghome"]'); if (el) el.onchange = () => { c.home = el.checked; }; }
+  document.querySelectorAll('input[name="style"]').forEach((el) => el.onchange = () => {
+    if (el.value === "none") c.homeMode = "none";
+    else { c.homeStyle = el.value; if (c.homeMode === "none") c.homeMode = state.summary.recommendations.homeMode && state.summary.recommendations.homeMode !== "none" ? state.summary.recommendations.homeMode : "redirect"; }
+    render();
+  });
+  document.querySelectorAll('input[name="lgvar"]').forEach((el) => el.onchange = () => { c.nuvio = el.value; render(); });
+  document.querySelectorAll('input[name="lghomepick"]').forEach((el) => el.onchange = () => {
+    c.home = el.value === "tvhome";
+    if (!c.home && c.shortcuts) for (const k of Object.keys(c.shortcuts)) if (c.shortcuts[k] === "home") c.shortcuts[k] = "";
+    render();
+  });
+  { const el = document.querySelector('input[name="openafter"]'); if (el) el.onchange = () => { c.openAfter = el.checked; render(); }; }
+  { const el = document.querySelector('input[name="renew"]'); if (el) el.onchange = () => { c.renew = el.checked; render(); }; }
+  { const el = document.querySelector('input[name="debloat"]'); if (el) el.onchange = () => { c.debloat = el.checked ? state.summary.debloat.categories.flatMap((x) => x.items.filter((i) => i.selected).map((i) => i.pkg)) : []; render(); }; }
   { const el = document.querySelector('input[name="lgboot"]'); if (el) el.onchange = () => { c.bootHome = el.checked; }; }
-  { const el = document.querySelector('input[name="skip"]'); if (el) el.onchange = () => { c.skipInstall = el.checked; viewPlan(); }; }
   { const el = document.querySelector('input[name="clean"]'); if (el) el.onchange = () => { c.cleanInstall = el.checked; }; }
   { const el = document.querySelector('input[name="closeapps"]'); if (el) el.onchange = () => { c.closeApps = el.checked; viewPlan(); }; }
   { const el = $("legacy-ver"); if (el) el.onchange = () => { c.legacyVersion = el.value; if (el.value) c.cleanInstall = true; viewPlan(); }; }
   { const el = document.querySelector('input[name="lghomeonly"]'); if (el) el.onchange = () => { c.homeOnly = el.checked; if (c.homeOnly) c.bootHome = false; render(); }; }
   { const el = document.querySelector('input[name="takehome"]'); if (el) el.onchange = () => { c.takeHome = el.checked; }; }
-  document.querySelectorAll("[data-sc]").forEach((el) => el.onchange = () => { c.shortcuts[el.dataset.sc] = el.value; });
-  const bindToggle = (name, key) => { const el = document.querySelector(`input[name="${name}"]`); if (el) el.onchange = () => { c[key] = el.checked; }; };
+  document.querySelectorAll("[data-sc]").forEach((el) => el.onchange = () => { c.shortcuts[el.dataset.sc] = el.value; render(); });
+  const bindToggle = (name, key) => { const el = document.querySelector(`input[name="${name}"]`); if (el) el.onchange = () => { c[key] = el.checked; render(); }; };
   bindToggle("speed", "speed"); bindToggle("smarttube", "smarttube"); bindToggle("replace", "replaceIncompatible"); bindToggle("dns", "dnsBlock");
   bindLooks((id) => { c.look = id; render(); });
   { const el = document.querySelector('input[name="onstart"]'); if (el) el.onchange = () => { c.openOnStart = el.checked ? nuvioPkgFor(c.nuvio, state.summary) : ""; }; }
@@ -1111,7 +1154,7 @@ function orsayEvent(payload) {
 async function startRun() {
   const s = state.summary;
   const choices = { ...state.choices };
-  if (s.platform === "samsung" && choices.app && choices.app !== "legacy" && !choices.skipInstall) {
+  if (s.platform === "samsung" && (choices.app === "basic" || choices.app === "both")) {
     const patch = basicCollect();
     if (patch) {
       try { state.basicCfg = await invoke("basic:setConfig", patch); } catch (e) { toast(e.message, 5000); return; }

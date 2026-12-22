@@ -257,7 +257,7 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
         await job.run("samsung", async () => {
           const samsungDevice = devices.find((device) => device.platform === "samsung");
           const summary = await handlers.get("installer:prefetch")({ sender: { send: (_c, p) => job.log(String(p?.text || "")) } }, {
-            apps: ["legacy"], ip: samsungDevice?.ip || "", legacyVariant: samsungDevice?.choices?.legacyVariant || "auto"
+            apps: ["legacy"], ip: samsungDevice?.ip || "", legacyVariant: samsungDevice?.choices?.variantPick || "auto", variantHint: samsungDevice?.variantHint || ""
           });
           if (summary?.errors?.length) throw new Error(summary.errors[0]);
           return summary?.signed ? "Downloaded and pre-signed" : "Downloaded";

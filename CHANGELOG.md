@@ -1,3 +1,18 @@
+## 1.24.0
+
+- **Every step is optional, on every TV.**
+  - **No home screen** is now the first choice under Home screen on Android TV, Google TV, Fire TV and LG, including rooted LGs. Your TV's own home, Home button and power-on behaviour stay exactly as they are, and the app remembers the choice for that TV.
+  - Samsung: **Don't install Nuvio**, for when you only want the clean-up or the remote buttons. It replaces "Skip reinstalling Nuvio this time".
+  - One switch turns off all the ad and bloat removal. LG's Developer Mode renewal and opening the app at the end can be turned off too.
+  - With everything off, setup says so instead of running.
+- **Samsung: the right Nuvio Legacy build, worked out by the TV.** Setup asks the TV which Tizen version it runs, every time, and installs the build made for it. Before, a guess from the model number, or an answer remembered for that address, could override the TV. The finished step says what was found. You can still pick the generation by hand.
+- **English only by default.**
+  - **Nuvio Basic 2.3** never starts a foreign-language release by itself, even when it's the only one: it says no English source was found, and Choose source still lists the others. It also checks the audio once a file is open and moves on if every track is another language. The subtitle list only offers English. Settings can still switch it to Any.
+  - Titles no longer count as languages, so The Chi, The Italian Job and Dan in Real Life keep their sources.
+  - Nuvio Lite (2010-2014 Samsungs) hides foreign releases behind "Show N in other languages".
+  - The recommended Nuvio Legacy settings now **Require** English instead of preferring it, with a better pattern that reads every line and the country flags. Official Nuvio gets the same tips.
+- Fixed: stream addon links typed into the Nuvio Basic panel were lost if another option was changed before starting.
+
 ## 1.23.0
 
 - **Samsung: pick the Nuvio Legacy version.** Under Nuvio Legacy, **Version** lists every release (newest first, test builds marked). If an update crashes, pick the one that worked. Picking an older one turns on a clean install, since an older version can't go on over a newer one.

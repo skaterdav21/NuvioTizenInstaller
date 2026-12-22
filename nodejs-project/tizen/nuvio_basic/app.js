@@ -530,11 +530,11 @@ var Streams = {
   fetch: function (meta, video, cb, opt) {
     var type = meta.type === 'series' ? 'series' : 'movie', id = video ? video.id : meta.id, key = type + '/' + id;
     var hit = Streams.cache[key];
-    if (hit && now() - hit.t < 10 * 60000) { cb(Streams.rank(hit.list, video, opt), hit.info); return; }
+    if (hit && now() - hit.t < 10 * 60000) { cb(Streams.rank(hit.list, video, opt, meta), hit.info); return; }
     var addons = CFG.streamAddons, pending = addons.length, all = [], info = { errors: [], raw: 0, total: 0 }, finished = false, grace = null;
     /* Don't let one slow or down scraper hold everything up: once any results are in, wait 5 more
        seconds for the rest, then go with what's there. */
-    var finish = function () { if (finished) return; finished = true; clearTimeout(grace); Streams.done(key, all, info, video, cb, opt); };
+    var finish = function () { if (finished) return; finished = true; clearTimeout(grace); Streams.done(key, all, info, video, cb, opt, meta); };
     if (!pending) { cb([], { errors: ['No stream addons. Add your addon links in TV Setup on your phone, then run setup again.'], raw: 0, total: 0 }); return; }
     for (var i = 0; i < addons.length; i++) (function (idx, base) {
       Net.json(trimAddon(base) + '/stream/' + type + '/' + id + '.json', function (j) {
@@ -549,14 +549,14 @@ var Streams = {
       }, 20000);
     })(i, addons[i]);
   },
-  done: function (key, all, info, video, cb, opt) {
+  done: function (key, all, info, video, cb, opt, meta) {
     info.total = all.length;
     if (all.length) Streams.cache[key] = { t: now(), list: all, info: info };
-    cb(Streams.rank(all, video, opt), info);
+    cb(Streams.rank(all, video, opt, meta), info);
   },
-  rank: function (list, video, opt) {
+  rank: function (list, video, opt, meta) {
     var p = Store.prefs();
-    return Core.rank(list, { maxRes: p.maxRes, lang: p.lang, season: video ? video.season : null, episode: video ? video.episode : null, prev: opt && opt.prev });
+    return Core.rank(list, { maxRes: p.maxRes, lang: p.lang, names: [meta && meta.name, video && video.name], season: video ? video.season : null, episode: video ? video.episode : null, prev: opt && opt.prev });
   },
   label: function (s) {
     var name = String(s.name || '').replace(/\s*\n\s*/g, ' '), title = String(s.title || s.description || '').split('\n');
@@ -843,19 +843,22 @@ var Play = {
       var chain = Play.pickAny(ranked);
       if (!chain.length) {
         UI.loading(false);
-        var why = info.errors.length ? info.errors.join('\n') : ranked.length ? ranked.length + ' sources, none playable here (' + (ranked[0].r.reject || 'filtered') + ')' : 'The addons found nothing for this one.';
-        UI.toast('No source to play. ' + why, 7000);
+        UI.toast(Play.whyNone(ranked, info), 7000);
         return;
       }
       Play.begin(meta, video, chain, { resume: opt && opt.resume !== false, found: Play.countPlayable(ranked) });
     }, { prev: video ? Store.lastStream(meta.id) : null });
   },
-  countPlayable: function (ranked) { var n = 0; for (var i = 0; i < ranked.length; i++) if (ranked[i].s.url) n++; return n; },
-  /* Best three; if the picker rules everything out, still play whatever has a link. */
-  pickAny: function (ranked) {
-    var chain = Core.autoPick(ranked, 3);
-    for (var i = 0; i < ranked.length && chain.length < 3; i++) if (ranked[i].s.url && chain.indexOf(ranked[i]) < 0) chain.push(ranked[i]);
-    return chain;
+  countPlayable: function (ranked) { var n = 0; for (var i = 0; i < ranked.length; i++) if (!ranked[i].r.reject) n++; return n; },
+  /* The best few that are allowed to play by themselves. Extra ones cover files that turn out not to be
+     in English once they're open. */
+  pickAny: function (ranked) { return Core.autoPick(ranked, Store.prefs().lang === 'any' ? 3 : 5); },
+  /* Why nothing can start: foreign-only is worth its own words. */
+  whyNone: function (ranked, info) {
+    var f = 0;
+    for (var i = 0; i < ranked.length; i++) if (ranked[i].r.reject === 'not English') f++;
+    if (f) return 'No English source found (' + f + ' in other languages). "Choose source" lists them.';
+    return 'No source to play. ' + (info.errors.length ? info.errors.join('\n') : ranked.length ? ranked.length + ' sources, none playable here (' + (ranked[0].r.reject || 'filtered') + ')' : 'The addons found nothing for this one.');
   },
   begin: function (meta, video, chain, opt) {
     Play.meta = meta; Play.video = video; Play.chain = chain; Play.ci = 0;
@@ -896,6 +899,8 @@ var Play = {
       ready: function () {
         Play.dur = Play.B.duration();
         Play.pickTracks();
+        /* English only: a file whose audio turns out to be all foreign is skipped, unless it was picked by hand. */
+        if (Store.prefs().lang !== 'any' && !(Play.manual && Play.ci === 0) && Core.foreignAudio(Play.audio)) { Play.fail('not in English'); return; }
         if (Play.resumeAt && Play.resumeAt < Play.dur - 60000) Play.B.seek(Play.resumeAt, function () { Play.B.play(); });
         else Play.B.play();
       },
@@ -955,7 +960,9 @@ var Play = {
   },
   subOptions: function () {
     var out = [{ k: 'off' }], i;
-    for (i = 0; i < Play.text.length; i++) out.push({ k: 't', i: i });
+    /* English only: leave out tracks labelled as another language. */
+    var strict = Store.prefs().lang !== 'any';
+    for (i = 0; i < Play.text.length; i++) { var l = Core.trackLanguage(Play.text[i]); if (!strict || !l || l === 'und' || Core.isEnglish(l)) out.push({ k: 't', i: i }); }
     for (i = 0; Play.online && i < Play.online.length; i++) out.push({ k: 'o', n: i });
     return out;
   },
@@ -1107,10 +1114,10 @@ var Play = {
     Play.hideUpNext(); Play.B.stop(); Play.active = false;
     UI.loading('Next episode\n' + epLabel(n.season, n.episode) + '  ' + n.name);
     var seq = Play.seq = (Play.seq || 0) + 1;
-    Streams.fetch(meta, n, function (ranked) {
+    Streams.fetch(meta, n, function (ranked, info) {
       if (seq !== Play.seq) return;
       var chain = Play.pickAny(ranked);
-      if (!chain.length) { Play.close(); UI.toast('No source found for ' + epLabel(n.season, n.episode) + '.', 6000); return; }
+      if (!chain.length) { Play.close(); UI.toast(epLabel(n.season, n.episode) + ': ' + Play.whyNone(ranked, info), 7000); return; }
       Play.begin(meta, n, chain, { resume: false, found: Play.countPlayable(ranked) });
     }, { prev: prev });
   },
@@ -1357,7 +1364,7 @@ var Settings = {
     if (Remote.base()) Settings.items.push({ id: 'remote', label: 'Phone remote', value: Remote.on() ? 'Show the code for your phone' : 'Off' });
     Settings.items = Settings.items.concat([
       { id: 'res', label: 'Best quality to pick', value: p.maxRes >= 2160 ? '4K' : '1080p' },
-      { id: 'lang', label: 'Audio language', value: p.lang === 'any' ? 'Any' : 'English first' },
+      { id: 'lang', label: 'Audio language', value: p.lang === 'any' ? 'Any' : 'English only' },
       { id: 'next', label: 'Play the next episode automatically', value: p.autoNext ? 'On' : 'Off' },
       { id: 'subs', label: 'English subtitles', value: Store.get('subs', CFG.subs === 'off' ? 'off' : 'eng') === 'off' ? 'Off' : 'On' },
       { id: 'clear', label: 'Clear Continue Watching', value: Store.cw().length + (Store.cw().length === 1 ? ' title' : ' titles') },

@@ -9,7 +9,11 @@
  *    still play (the player switches to the English track).
  */
 var Core = (function () {
-  var FOREIGN = /\b(ITA|ITALIAN|FRE|FRENCH|TRUEFRENCH|VFF|VFQ|VF2|VOSTFR|GER|GERMAN|DEU|SPA|ESP|SPANISH|LATINO|LAT|CASTELLANO|RUS|RUSSIAN|HIN|HINDI|TAM|TAMIL|TEL|TELUGU|MAL|MALAYALAM|KAN|KANNADA|BENGALI|KOR|KOREAN|JPN|JAPANESE|POR|PORTUGUESE|PT-?BR|DUBLADO|POL|POLISH|PL|TUR|TURKISH|ARA|ARABIC|CHI|CHINESE|MANDARIN|UKR|UKRAINIAN|CZE|CZECH|HUN|HUNGARIAN|NL|DUTCH|SWE|SWEDISH|NOR|DAN|FIN|GREEK|HEB|HEBREW|THAI|VIE|VIETNAMESE|IND|INDONESIAN)\b/i;
+  var FOREIGN = /\b(ITA|ITALIAN|FRENCH|TRUEFRENCH|VFF|VFQ|VF2|VOSTFR|GERMAN|DEU|ESP|SPANISH|LATINO|CASTELLANO|RUS|RUSSIAN|HINDI|TAMIL|TELUGU|MALAYALAM|KANNADA|BENGALI|KOREAN|JPN|JAPANESE|PORTUGUESE|PT-?BR|DUBLADO|POLISH|TURKISH|ARABIC|CHINESE|MANDARIN|UKR|UKRAINIAN|CZE|CZECH|HUNGARIAN|DUTCH|SWE|SWEDISH|GREEK|HEBREW|THAI|VIETNAMESE|INDONESIAN)\b/i;
+  /* Short codes that are also ordinary words or names ("Dan", "Fin", "Chi"): only in capitals. */
+  var FOREIGN_CAPS = /\b(FRE|GER|SPA|LAT|HIN|TAM|TEL|MAL|KAN|KOR|POR|POL|PL|TUR|ARA|CHI|HUN|NL|NOR|DAN|FIN|HEB|VIE|IND)\b/;
+  /* "ENG SUBS", "Korean subtitles": says nothing about the audio. */
+  var SUBS_NOTE = /\b[a-z]{2,12}[ ._-]?(subs?|subbed|subtitles?)\b/ig;
   var ENGLISH = /\b(ENG|ENGLISH)\b|🇬🇧|🇺🇸/i;
   var MULTI = /\b(MULTI|MULTi|DUAL|DUAL[- ]?AUDIO|MULTI[- ]?AUDIO)\b/i;
   var FLAG = /\uD83C([\uDDE6-\uDDFF])\uD83C([\uDDE6-\uDDFF])/g;
@@ -29,11 +33,25 @@ var Core = (function () {
     return out;
   }
 
-  /* 'en' | 'foreign' | 'multi' | 'unknown' */
-  function language(t) {
+  /* Takes the show, movie and episode names out of a release name, so "The Italian Job" or "The Chi"
+     isn't mistaken for an Italian or Chinese release. */
+  function withoutNames(t, names) {
+    for (var i = 0; names && i < names.length; i++) {
+      var words = String(names[i] || '').replace(/['\u2019]/g, '').split(/[^A-Za-z0-9\u00C0-\u024F]+/), keep = [];
+      for (var w = 0; w < words.length; w++) if (words[w]) keep.push(words[w]);
+      if (!keep.length || keep.join('').length < 3) continue;
+      var sep = "[^A-Za-z0-9\\u00C0-\\u024F\\n]{1,3}";
+      try { t = t.replace(new RegExp('(^|[^A-Za-z0-9])' + keep.join(sep) + '(?![A-Za-z0-9])', 'ig'), '$1 '); } catch (e) {}
+    }
+    return t;
+  }
+
+  /* 'en' | 'foreign' | 'multi' | 'unknown'. names: titles to ignore while looking (see withoutNames). */
+  function language(t, names) {
+    t = withoutNames(String(t).replace(/['\u2019]/g, ''), names).replace(SUBS_NOTE, ' ');
     var f = flags(t), foreignFlag = false, i;
     for (i = 0; i < f.length; i++) if (f[i] !== 'GB' && f[i] !== 'US') foreignFlag = true;
-    var foreign = FOREIGN.test(t) || foreignFlag;
+    var foreign = FOREIGN.test(t) || FOREIGN_CAPS.test(t) || foreignFlag;
     var multi = MULTI.test(t) || /multi ?audio/i.test(t);
     var eng = ENGLISH.test(t);
     if (multi && (eng || !foreign)) return 'multi';
@@ -120,13 +138,14 @@ var Core = (function () {
 
   /*
    * Kept simple on purpose: a 1080p (or the chosen quality), English, ready-to-play source.
-   * opts: { maxRes: 1080|2160, lang: 'en'|'any', season, episode, prev, addonIndex }.
-   * Only a missing link rejects a source; everything else just moves it down the list.
+   * opts: { maxRes: 1080|2160, lang: 'en'|'any', names, season, episode, prev, addonIndex }.
+   * A missing link rejects a source, and so does a foreign language unless lang is 'any'. Files that
+   * don't name a language are nearly always English; the player checks their audio tracks to be sure.
    */
   function rate(s, opts) {
     opts = opts || {};
     var t = text(s), sc = 0, why = [], reject = null;
-    var res = resolution(t), lang = language(t), cache = cacheState(s), gb = sizeOf(s);
+    var res = resolution(t), lang = language(t, opts.names), cache = cacheState(s), gb = sizeOf(s);
     var target = opts.maxRes >= 2160 ? 2160 : 1080;
 
     if (!s.url) reject = 'no direct link (needs debrid)';
@@ -143,7 +162,7 @@ var Core = (function () {
     if (opts.season != null && matchesEpisode(t, opts.season, opts.episode) === false) { sc -= 200; why.push('may be another episode'); }
 
     if (opts.lang !== 'any') {
-      if (lang === 'foreign') { sc -= 300; why.push('not English'); }
+      if (lang === 'foreign') { sc -= 300; reject = reject || 'not English'; }
       else if (lang === 'en') sc += 10;
     }
     /* Files with their own English subtitles never drift: streaming-service WEB-DLs nearly always carry
@@ -176,7 +195,7 @@ var Core = (function () {
   function rank(streams, opts) {
     var out = [], i;
     for (i = 0; i < streams.length; i++) {
-      var s = streams[i], r = rate(s, { maxRes: opts.maxRes, lang: opts.lang, season: opts.season, episode: opts.episode, prev: opts.prev, addonIndex: s._addon || 0 });
+      var s = streams[i], r = rate(s, { maxRes: opts.maxRes, lang: opts.lang, names: opts.names, season: opts.season, episode: opts.episode, prev: opts.prev, addonIndex: s._addon || 0 });
       out.push({ s: s, r: r, i: i });
     }
     out.sort(function (a, b) {
@@ -186,7 +205,7 @@ var Core = (function () {
     return out;
   }
 
-  /* Auto-play candidates: no rejects and nothing foreign-only unless that's all there is. */
+  /* Auto-play candidates: never a rejected one (no link, or not English). */
   function autoPick(ranked, count) {
     var ok = [], i;
     for (i = 0; i < ranked.length && ok.length < (count || 3); i++) {
@@ -252,6 +271,19 @@ var Core = (function () {
       if (isEnglish(l)) return tr.index;
     }
     return first;
+  }
+
+  /* True when every audio track names a language and none of them is English: the file is foreign even
+     though its name didn't say so. A track without a language could be English, so it doesn't count. */
+  function foreignAudio(tracks) {
+    var seen = 0;
+    for (var i = 0; i < (tracks || []).length; i++) {
+      if (tracks[i].type !== 'AUDIO') continue;
+      var l = trackLanguage(tracks[i]);
+      if (!l || isEnglish(l) || /^(un|und|unk|unknown|mis|mul|zxx|qaa|null|none|0)$/.test(l) || !/^[a-z]{2,3}([-_]|$)|^[a-z]{4,}$/.test(l)) return false;
+      seen++;
+    }
+    return seen > 0;
   }
 
   function trackLanguage(tr) {
@@ -377,7 +409,7 @@ var Core = (function () {
     return cueAt(cues, (ms - (offset || 0) - (delay || 0)) / (scale || 1));
   }
 
-  function isEnglish(l) { l = String(l || '').toLowerCase(); return l === 'eng' || l === 'en' || l === 'english' || l === 'en-us' || l === 'en-gb'; }
+  function isEnglish(l) { l = String(l || '').toLowerCase(); return l === 'eng' || l === 'en' || l === 'english' || /^en[-_]/.test(l); }
 
   /* true when version a is newer than b ("1.2.0" vs "1.1.0") */
   function newer(a, b) {
@@ -495,7 +527,7 @@ var Core = (function () {
     text: text, language: language, resolution: resolution, sizeGb: sizeGb, sizeOf: sizeOf, episodeTags: episodeTags,
     matchesEpisode: matchesEpisode, cacheState: cacheState, releaseGroup: releaseGroup, rate: rate, rank: rank,
     autoPick: autoPick, episodes: episodes, nextEpisode: nextEpisode, parseVideoId: parseVideoId,
-    pickAudioTrack: pickAudioTrack, trackLanguage: trackLanguage, flags: flags
+    pickAudioTrack: pickAudioTrack, foreignAudio: foreignAudio, trackLanguage: trackLanguage, flags: flags
   };
 })();
 if (typeof module !== 'undefined' && module.exports) module.exports = Core;

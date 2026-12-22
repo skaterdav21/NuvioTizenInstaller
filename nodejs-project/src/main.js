@@ -560,36 +560,39 @@ async function findCachedLegacyPackage(variant) {
   return found[0]?.fullPath || "";
 }
 
-async function resolveLegacyPackage(event, transport, requestedVariant, ip = "", version = "") {
-  let variant = String(requestedVariant || "auto").trim();
-  if (!legacyVariants[variant] && ip) {
-    const remembered = (await readRememberedLegacyVariants())[ip];
-    if (legacyVariants[remembered]) {
-      variant = remembered;
-      emit(event, { type: "info", text: `Using the ${legacyVariants[variant].label} build detected for this TV before.` });
-    }
+// Which Nuvio Legacy build fits this TV. A build picked by hand wins. Otherwise the TV itself is asked
+// for its Tizen version every time (the only sure answer: addresses move between TVs and model numbers
+// can mislead), then the model number, then what this TV reported before.
+async function pickLegacyVariant(event, transport, requestedVariant, ip = "", hint = "") {
+  const requested = String(requestedVariant || "auto").trim();
+  if (legacyVariants[requested]) {
+    emit(event, { type: "info", text: `Using the ${legacyVariants[requested].label} build of Nuvio Legacy, picked by hand.` });
+    return requested;
   }
-  if (!legacyVariants[variant] && !transport) {
-    variant = (await readRememberedLegacyVariants()).last || "40";
-    emit(event, { type: "info", text: `Preparing the ${legacyVariants[variant].label} build. Pick the TV year in the dropdown if that's wrong.` });
-  }
-  if (!legacyVariants[variant]) {
-    emit(event, { type: "info", text: "Detecting the TV's Tizen version to pick the right Nuvio Legacy build." });
+  if (transport) {
+    emit(event, { type: "info", text: "Asking the TV for its Tizen version to pick the right Nuvio Legacy build." });
     const tizenVersion = await readSamsungPlatformVersion(event, transport);
-    variant = legacyVariantForTizen(tizenVersion);
+    const variant = legacyVariantForTizen(tizenVersion);
     if (variant) {
       emit(event, { type: "info", text: `TV reports Tizen ${tizenVersion}; using the ${legacyVariants[variant].label} build.` });
       await rememberLegacyVariant(ip, variant);
-    } else {
-      variant = "40";
-      emit(event, {
-        type: "info",
-        text: "The TV did not report its Tizen version, so the Tizen 4 / 5 / 5.5 build is used. If it won't install or launch, pick your TV year in the Nuvio Legacy dropdown and run again."
-      });
+      return variant;
     }
-  } else if (requestedVariant && requestedVariant !== "auto") {
-    emit(event, { type: "info", text: `Using the ${legacyVariants[variant].label} build of Nuvio Legacy.` });
   }
+  const remembered = await readRememberedLegacyVariants();
+  // Preparing ahead without the TV: what this TV said last time beats its model number.
+  if (!transport && legacyVariants[remembered[ip]]) return remembered[ip];
+  if (legacyVariants[hint]) {
+    emit(event, { type: "info", text: `Using the ${legacyVariants[hint].label} build, going by the TV's model number.` });
+    return hint;
+  }
+  const fallback = [remembered[ip], transport ? "" : remembered.last].find((v) => legacyVariants[v]) || "40";
+  emit(event, { type: "info", text: `The TV did not report its Tizen version, so the ${legacyVariants[fallback].label} build is used. If it won't install or open, pick the TV generation by hand and run setup again.` });
+  return fallback;
+}
+
+async function resolveLegacyPackage(event, transport, requestedVariant, ip = "", version = "", hint = "") {
+  const variant = await pickLegacyVariant(event, transport, requestedVariant, ip, hint);
 
   let release;
   try {
@@ -2853,7 +2856,7 @@ async function runSamsung(event, action, options) {
       : isBasic
         ? await buildBasicPackage(event, options)
       : isLegacy
-        ? (legacyResolved = await resolveLegacyPackage(event, transport, options.legacyVariant, ip, options.legacyVersion || "")).packagePath
+        ? (legacyResolved = await resolveLegacyPackage(event, transport, options.legacyVariant, ip, options.legacyVersion || "", options.variantHint || "")).packagePath
         : options.packagePath || await resolveReleaseAsset(event, "tizen", options.releaseId);
     const preparedPackage = await prepareSamsungPackage(event, transport, packagePath, options);
     let installPackagePath = "";
@@ -3031,7 +3034,7 @@ ipcMain.handle("installer:prefetch", async (event, request = {}) => {
 
   if (apps.includes("legacy")) {
     try {
-      const { packagePath } = await resolveLegacyPackage(event, null, request.legacyVariant, ip, request.legacyVersion || "");
+      const { packagePath } = await resolveLegacyPackage(event, null, request.legacyVariant, ip, request.legacyVersion || "", request.variantHint || "");
       packages.push(packagePath);
       summary.downloaded.push(path.basename(packagePath));
     } catch (error) {

@@ -125,6 +125,8 @@ const lg = require("../nodejs-project/src/platforms/lg");
   assert.ok(commands.some((c) => c.includes("applicationManager/launch") && c.includes("com.tvsetup.home")), "TV Home opened at the end");
   assert.strictEqual(final.steps.find((s) => s.id === "nuvio").status, "done");
   console.log("steps:", final.steps.map((s) => `${s.id}=${s.status}`).join(" "));
+  assert.deepStrictEqual(lg.stepsFor({ nuvio: "default", home: false, renew: false, openAfter: false }).map((s) => s.id), ["connect", "nuvio"], "every other step is optional");
+  assert.deepStrictEqual(lg.stepsFor({ nuvio: "skip", home: false }).map((s) => s.id), ["connect", "session", "finish"]);
 
   // Old behaviour on request: power-on script written, TV Home kept around.
   const jobOld = jobs.createJob("LG old", lg.stepsFor({ nuvio: "skip", home: true, homeOnly: false, bootHome: true }));

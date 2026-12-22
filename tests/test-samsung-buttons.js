@@ -77,7 +77,7 @@ const firstPart = (async () => {
   await firstPart;
   const root = path.join(__dirname, "..", "nodejs-project");
   process.env.NUVIO_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), "btnmain-"));
-  const src = fs.readFileSync(path.join(root, "src/main.js"), "utf8") + "\nmodule.exports.__t = { prepareSamsungButton, removableSamsungApps, samsungRemoveApp };";
+  const src = fs.readFileSync(path.join(root, "src/main.js"), "utf8") + "\nmodule.exports.__t = { prepareSamsungButton, removableSamsungApps, samsungRemoveApp, pickLegacyVariant };";
   const tmpMain = path.join(root, "src", "__test_main_buttons.js");
   fs.writeFileSync(tmpMain, src);
   require(path.join(root, "src/net-patch"));
@@ -140,6 +140,20 @@ else if (a[i + 2] === "vd_appuninstall") { const id = a[i + 3]; const left = app
     setApps([{ id: "9Ur5IzDKqV.TizenYouTube", title: "YouTube" }, { id: "AbCdEfGhIj.Locked", title: "Stuck", locked: true }]);
     assert.strictEqual(await T.samsungRemoveApp(ev, tv, (x) => x.app_tizen_id === "9Ur5IzDKqV.TizenYouTube", ["9Ur5IzDKqV.TizenYouTube"]), true);
     assert.strictEqual(await T.samsungRemoveApp(ev, tv, (x) => x.app_tizen_id === "AbCdEfGhIj.Locked", ["AbCdEfGhIj.Locked", "AbCdEfGhIj"]), false);
+  });
+
+  await t("Nuvio Legacy build: the TV's own Tizen version decides, then the model, then last time", async () => {
+    const cap = (v) => { const f = path.join(dir, "cap" + v); fs.writeFileSync(f, `#!/bin/sh\necho "secure_protocol:enabled"\n${v ? `echo "platform_version:${v}"` : ""}\n`); fs.chmodSync(f, 0o755); return { type: "sdb", sdb: f, target: "x" }; };
+    const said = []; const log = { sender: { send: (_c, p) => said.push(p.text) } };
+    for (const [v, want] of [["4.0", "40"], ["5.5", "40"], ["6.0", "60"], ["6.5", "65"], ["7.0", "65"], ["8.0", "80"], ["9.0", "80"]]) assert.strictEqual(await T.pickLegacyVariant(log, cap(v), "auto", "10.0.0." + v, ""), want, v);
+    assert.strictEqual(await T.pickLegacyVariant(log, cap("5.0"), "auto", "10.0.0.9", "80"), "40", "the TV beats a wrong model guess");
+    assert.strictEqual(await T.pickLegacyVariant(log, cap("6.0"), "auto", "10.0.0.9", "80"), "60", "and beats what was remembered for that address");
+    assert.strictEqual(await T.pickLegacyVariant(log, cap("5.0"), "65", "10.0.0.9", ""), "65", "picked by hand wins");
+    assert.strictEqual(await T.pickLegacyVariant(log, cap(""), "auto", "10.0.0.50", "65"), "65", "silent TV: the model number");
+    assert.strictEqual(await T.pickLegacyVariant(log, cap(""), "auto", "10.0.0.9", ""), "60", "then what it said before");
+    assert.strictEqual(await T.pickLegacyVariant(log, cap(""), "auto", "10.0.0.51", ""), "40", "then the oldest build");
+    assert.strictEqual(await T.pickLegacyVariant(log, null, "auto", "10.0.0.9", "80"), "60", "preparing without the TV");
+    assert.ok(said.some((x) => /TV reports Tizen 5\.0; using/.test(x)));
   });
 
   await t("job steps: clean-up first, clean install label, clean-up only", () => {

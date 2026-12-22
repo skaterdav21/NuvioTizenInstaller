@@ -165,7 +165,7 @@ t("ranking: just a good 1080p English source", () => {
   const first = (x) => x.s.title.split("\n")[0];
   assert.strictEqual(first(r[0]), "The.Show.S02E03.1080p.AMZN.WEB-DL.DDP5.1.H.264-NTb", "plain 1080p wins");
   assert.ok(r[0].r.reasons.includes("2.4 GB"), "size shown: " + r[0].r.reasons);
-  assert.strictEqual(r.filter((x) => x.r.reject).length, 1, "only the link-less source is ruled out");
+  assert.deepStrictEqual(r.filter((x) => x.r.reject).map((x) => x.r.reject).sort(), ["no direct link (needs debrid)", "not English"], "only the link-less and the foreign source are ruled out");
   assert.ok(r.findIndex((x) => /S02E04/.test(x.s.title)) > r.findIndex((x) => /720p/.test(x.s.title)), "other-episode file sits low but stays playable");
   assert.ok(r.findIndex((x) => /COMPLETE/.test(x.s.title)) < 3, "multi-season pack is not punished");
   assert.ok(r.findIndex((x) => /ITA/.test(x.s.title)) > r.findIndex((x) => /S02E04/.test(x.s.title)), "foreign at the bottom");
@@ -193,6 +193,40 @@ t("next episode keeps the same release", () => {
   assert.strictEqual(r2[0].s.name, "b");
   assert.strictEqual(Core.releaseGroup("The.Show.S02E03.1080p.WEB-DL-FLUX.mkv"), "flux");
   assert.strictEqual(Core.releaseGroup("The.Show.S02E03.1080p.WEB-DL"), "");
+});
+
+t("English only: foreign files never start by themselves, titles don't count as languages", () => {
+  const L = Core.language;
+  assert.strictEqual(L("The.Chi.S01E02.1080p.WEB-DL", ["The Chi"]), "unknown");
+  assert.strictEqual(L("The Italian Job (2003) 1080p BluRay", ["The Italian Job"]), "unknown");
+  assert.strictEqual(L("The.Italian.Job.2003.iTA.1080p", ["The Italian Job"]), "foreign", "still caught when the release says so");
+  assert.strictEqual(L("Show.S01E05.The.French.Exit.1080p.WEB-DL", ["Show", "The French Exit"]), "unknown", "episode name");
+  assert.strictEqual(L("Dan.and.Fin.2020.1080p"), "unknown", "names aren't language codes");
+  assert.strictEqual(L("Movie.2020.DAN.1080p"), "foreign");
+  assert.strictEqual(L("Movie 2020 1080p Korean ENG SUBS"), "foreign", "English subtitles aren't English audio");
+  assert.strictEqual(L("Movie 2020 1080p WEB-DL Dutch subs"), "unknown", "foreign subtitles aren't foreign audio");
+  assert.strictEqual(L("Movie 1080p\n\uD83C\uDDEC\uD83C\uDDE7 / \uD83C\uDDEE\uD83C\uDDF9"), "multi");
+  const only = Core.rank([S("a", "Movie.ITA.1080p"), S("b", "Movie.TRUEFRENCH.1080p")], { maxRes: 1080, lang: "en" });
+  assert.strictEqual(Core.autoPick(only, 5).length, 0, "nothing plays when only foreign files exist");
+  assert.strictEqual(only.length, 2, "but they're still listed");
+  assert.strictEqual(Core.autoPick(Core.rank([S("a", "Movie.ITA.1080p")], { maxRes: 1080, lang: "any" }), 5).length, 1, "Any still plays them");
+  const A = (...langs) => langs.map((language, index) => ({ type: "AUDIO", index, extra_info: JSON.stringify({ language }) }));
+  assert.strictEqual(Core.foreignAudio(A("ita")), true);
+  assert.strictEqual(Core.foreignAudio(A("ita", "eng")), false);
+  assert.strictEqual(Core.foreignAudio(A("und")), false);
+  assert.strictEqual(Core.foreignAudio(A("")), false);
+  assert.strictEqual(Core.foreignAudio(A("jpn", "")), false);
+  assert.strictEqual(Core.foreignAudio([]), false);
+});
+
+t("the Classic/Nuvio filter pattern is English only", () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../nodejs-project/ui/index.html"), "utf8");
+  const pattern = new Function(html.match(/const FOREIGN_FLAGS[^\n]+/)[0] + "\n" + html.match(/const ENGLISH_ONLY[^\n]+/)[0] + "\nreturn ENGLISH_ONLY;")();
+  const re = new RegExp(pattern, "i");
+  assert.ok(Buffer.byteLength(pattern) <= 500, "Classic keeps 500 bytes: " + Buffer.byteLength(pattern));
+  for (const ok of ["Torrentio 1080p\nThe.Chi.S01E02.1080p.WEB-DL", "Torrentio\nMovie.MULTI.ITA.ENG", "Torrentio\nMovie\n\u{1F1EC}\u{1F1E7} / \u{1F1EE}\u{1F1F9}"]) assert.ok(re.test(ok), ok);
+  for (const no of ["Torrentio\n1080p\nMovie.ITA.1080p", "Torrentio\nMovie\n\u{1F1EE}\u{1F1F9}", "x\ny\nSerie LATINO 1080p", "Torrentio 1080p Hindi"]) assert.ok(!re.test(no), no);
+  if (process.env.PRINT_PATTERN) require("node:fs").writeFileSync(process.env.PRINT_PATTERN, pattern);
 });
 
 t("audio track", () => {
@@ -326,6 +360,9 @@ t("cache markers", () => {
   assert.deepStrictEqual(samsung.stepsFor({ app: "legacy" }).map((s) => s.id), ["connect", "cert", "upload", "install", "finish"]);
   assert.ok(/Nuvio Basic/.test(samsung.stepsFor({ app: "basic" })[2].label));
   assert.deepStrictEqual(samsung.stepsFor({ app: "both" }).map((s) => s.id), ["connect", "cert", "upload", "install", "basic", "finish"]);
+  assert.deepStrictEqual(samsung.stepsFor({ app: "legacy", openAfter: false }).map((s) => s.id), ["connect", "cert", "upload", "install"]);
+  assert.deepStrictEqual(samsung.stepsFor({ app: "none", closeApps: true }).map((s) => s.id), ["connect", "close"]);
+  assert.deepStrictEqual(samsung.stepsFor({ app: "none" }).map((s) => s.id), ["connect"]);
   assert.deepStrictEqual(samsung.stepsFor({}).map((s) => s.id), ["connect", "cert", "upload", "install", "finish"]);
   n++; console.log("ok steps");
 

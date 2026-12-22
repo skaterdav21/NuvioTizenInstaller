@@ -170,7 +170,8 @@ async function homeInstalledVersion(client) {
 }
 
 async function inspect({ ip, passphrase }) {
-  const saved = (await store.getDevice(`lg-${ip}`))?.lg || {};
+  const record = await store.getDevice(`lg-${ip}`);
+  const saved = record?.lg || {};
   passphrase = passphrase || saved.passphrase || "";
   if (!passphrase) throw new Error("Enter the 6-character passphrase from the Developer Mode app.");
   const key = await fetchKey(ip).catch((error) => { if (saved.key) return saved.key; throw error; });
@@ -194,6 +195,7 @@ async function inspect({ ip, passphrase }) {
       sessionTokenSaved: Boolean(token),
       rooted,
       webos, firmware,
+      last: { home: record?.choices?.home, renew: record?.choices?.renew, openAfter: record?.choices?.openAfter },
       recommendations: { nuvio: "nuvio-legacy-lg" }
     };
   } finally {
@@ -205,8 +207,8 @@ function stepsFor(choices) {
   const steps = [{ id: "connect", label: "Connect to the TV" }];
   if (choices.nuvio !== "skip") steps.push({ id: "nuvio", label: "Install Nuvio Legacy" });
   if (choices.home !== false) steps.push({ id: "home", label: "Set up the clean home screen" });
-  steps.push({ id: "session", label: "Keep Developer Mode from expiring" });
-  steps.push({ id: "finish", label: choices.home !== false ? "Open the clean home screen" : "Open Nuvio" });
+  if (choices.renew !== false) steps.push({ id: "session", label: "Keep Developer Mode from expiring" });
+  if (choices.openAfter !== false) steps.push({ id: "finish", label: choices.home !== false ? "Open the clean home screen" : "Open Nuvio" });
   return steps;
 }
 
@@ -272,17 +274,17 @@ async function run({ ip, choices, passphrase }, job) {
         return `TV Home installed with ${tiles.length} tiles.${bootNote}`;
       }, { optional: true });
     }
-    await job.run("session", async () => {
+    if (choices.renew !== false) await job.run("session", async () => {
       const token = await readSessionToken(client) || saved.token;
       if (!token) return "Couldn't read the session token; extend it from the Developer Mode app when it runs low.";
       await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg", ip, lg: { ...saved, ...(await store.getDevice(deviceKey))?.lg, token } });
       const { remaining } = await extendSession(token).catch((error) => { job.log(error.message); return { remaining: "" }; });
       return remaining ? `Session extended (${remaining} left). The app extends it each time it opens.` : "Token saved; the app extends the session each time it opens.";
     }, { optional: true });
-    await job.run("finish", async () => {
+    await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg", ip, lastSetup: Date.now(), choices: { nuvio: choices.nuvio, home: choices.home, homeOnly: choices.homeOnly !== false, bootHome: Boolean(choices.bootHome) && choices.homeOnly === false, renew: choices.renew !== false, openAfter: choices.openAfter !== false } });
+    if (choices.openAfter !== false) await job.run("finish", async () => {
       const openHome = choices.home !== false && job.step("home").status === "done";
       await launchApp(client, openHome ? lgHome.HOME_ID : NUVIO_ID);
-      await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg", ip, lastSetup: Date.now(), choices: { nuvio: choices.nuvio, home: choices.home, homeOnly: choices.homeOnly !== false, bootHome: Boolean(choices.bootHome) && choices.homeOnly === false } });
       return openHome ? "TV Home is open on the TV" : "Nuvio is opening on the TV";
     }, { optional: true });
   } finally {

@@ -42,6 +42,8 @@ function routes(u) {
   ] };
   if (u === "/stream/series/tt1:1:3.json") return { streams: [tio("1080p", "Test.Show.S01E03.1080p.AMZN.WEB-DL-FLUX", "s1e3_flux", "tio|1080p|FLUX")] };
   if (u === "/stream/movie/tt9.json") return { streams: [tio("1080p", "Test.Movie.2024.1080p.WEB-DL-GRP", "movie", "")] };
+  if (u === "/stream/movie/tt91.json") return { streams: [tio("1080p", "Movie.1.ITA.1080p.WEB-DL-GRP", "movie", ""), tio("1080p", "Movie.1.TRUEFRENCH.1080p-GRP", "movie", "")] };
+  if (u === "/stream/movie/tt92.json") return { streams: [tio("1080p", "Movie.2.1080p.WEB-DL-AAA", "ita", ""), tio("1080p", "Movie.2.1080p.WEBRip-BBB", "movie", "")] };
   if (/^\/stream\//.test(u)) return { streams: [] };
   if (/^\/slow\/stream\//.test(u)) return "SLOW";
   if (/^\/subs\/subtitles\//.test(u)) return { subtitles: [{ id: "1", lang: "spa", url: `${base}/srt/es.srt` }, { id: "2", lang: "eng", url: `${base}/srt/en.srt` }] };
@@ -181,7 +183,7 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   console.log("ok started in", waited, "ms with one scraper hanging");
   await page.waitForTimeout(700);
   const picked = await page.evaluate(() => document.getElementById("picked").className + "|" + document.getElementById("picked").innerText.replace(/\s+/g, " "));
-  assert.ok(/^\|/.test(picked) && /Switched to the next best source/.test(picked) && /1080p · 2\.1 GB/.test(picked) && /English \(online\) subtitles/.test(picked) && /picked from 4 sources/.test(picked), "confirmation card: " + picked);
+  assert.ok(/^\|/.test(picked) && /Switched to the next best source/.test(picked) && /1080p · 2\.1 GB/.test(picked) && /English \(online\) subtitles/.test(picked) && /picked from 3 sources/.test(picked), "confirmation card: " + picked);
   console.log("ok card:", picked.slice(1));
   const sub = await page.evaluate(() => document.getElementById("subs").textContent);
   assert.strictEqual(sub, "Hello from subtitles", "English subtitles on by default");
@@ -340,6 +342,21 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   console.log("ok typing from the phone fills Search");
 
   assert.deepStrictEqual(errors, [], "no script errors: " + errors.join("\n"));
+
+  // ---- English only: foreign-only titles don't start, and a file that turns out to be Italian is skipped.
+  await page.evaluate(() => { Play.close(); Play.start({ id: "tt91", type: "movie", name: "Movie 1" }, null, {}); });
+  await waitFor(() => page.evaluate(() => /No English source found \(2 in other languages\)/.test(document.body.innerText)), 15000);
+  assert.strictEqual((await playing()).active, false, "foreign-only movie must not start");
+  await page.evaluate(() => {
+    const real = H5.tracks;
+    H5.tracks = function () { return Play.ci === 0 ? [{ type: "AUDIO", index: 1, extra_info: '{"language":"ita"}' }] : [{ type: "AUDIO", index: 1, extra_info: '{"language":"eng"}' }]; };
+    window.__undoTracks = () => { H5.tracks = real; };
+    Play.start({ id: "tt92", type: "movie", name: "Movie 2" }, null, {});
+  });
+  const eng = await waitFor(async () => { const p = await playing(); return p.active && p.first && p; }, 25000);
+  assert.ok(/movie\.mp4/.test(eng.src), "skipped the file with Italian audio: " + eng.src);
+  await page.evaluate(() => { window.__undoTracks(); Play.close(); });
+  console.log("ok English only: foreign-only title refused, mislabelled Italian file skipped");
 
   // ---- Self-update: a newer release with the bundle is downloaded, checked, kept, and runs after a restart.
   selfUpdate = { ...basic.bundle(), version: "9.9.10" };

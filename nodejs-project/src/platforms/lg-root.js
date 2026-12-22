@@ -172,6 +172,7 @@ async function writeKeybinds(client, binds) {
 
 // ---------------------------------------------------------------- inspect
 async function inspect({ ip, password }) {
+  const last = (await store.getDevice(`lg-${ip}`))?.choices || {};
   const client = await connectRoot(ip, { password: password || "alpine" });
   try {
     const id = (await lg.exec(client, "id -u", { timeoutMs: 8000 })).trim();
@@ -196,6 +197,7 @@ async function inspect({ ip, password }) {
       installed: { nuvio: nuvioVersion ? [lg.NUVIO_ID] : [], nuvioVersion, home: homeVersion, inputHook: hookVersion },
       takeover: { home: binds[BUTTONS.home]?.id === lgHome.HOME_ID, boot, binds },
       rooted: true,
+      last: { home: last.home, openAfter: last.openAfter },
       recommendations: { nuvio: "nuvio-legacy-lg" }
     };
   } finally {
@@ -206,28 +208,31 @@ async function inspect({ ip, password }) {
 // ---------------------------------------------------------------- take over Home
 // Home button only (default): no power-on launch, and TV Home closes itself when you leave it.
 function homeOnlyOf(choices) { return choices.homeOnly !== false; }
+// No home screen picked: TV Home, the Home button and power-on are all left exactly as they are.
+function homeOf(choices) { return choices.home !== false; }
+function opensOf(choices) { return choices.openAfter !== false && (homeOf(choices) || choices.nuvio !== "skip"); }
 function bootOf(choices) { return Boolean(choices.bootHome) && !homeOnlyOf(choices); }
 
 function stepsFor(choices) {
   const steps = [{ id: "connect", label: "Connect as root" }];
   if (choices.nuvio !== "skip") steps.push({ id: "nuvio", label: "Install Nuvio Legacy" });
-  steps.push({ id: "home", label: "Install TV Home" });
-  if (choices.takeHome || Object.values(choices.shortcuts || {}).some(Boolean) || choices.extraKeys?.length) steps.push({ id: "hook", label: "Take over the remote's buttons" });
-  steps.push({ id: "boot", label: bootOf(choices) ? "Open TV Home at power-on" : "Power-on behaviour" });
-  steps.push({ id: "finish", label: "Open TV Home" });
+  if (homeOf(choices)) steps.push({ id: "home", label: "Install TV Home" });
+  if (Object.keys(plannedBinds(choices)).length) steps.push({ id: "hook", label: "Take over the remote's buttons" });
+  if (homeOf(choices)) steps.push({ id: "boot", label: bootOf(choices) ? "Open TV Home at power-on" : "Power-on behaviour" });
+  if (opensOf(choices)) steps.push({ id: "finish", label: homeOf(choices) ? "Open TV Home" : "Open Nuvio" });
   return steps;
 }
 
-// Bindings TV Setup owns, so undo removes only these.
+// Bindings TV Setup owns, so undo removes only these. Without TV Home, nothing may point at it.
 function plannedBinds(choices) {
-  const out = {};
-  if (choices.takeHome) out[BUTTONS.home] = { action: "launch", id: lgHome.HOME_ID };
+  const out = {}, home = homeOf(choices);
+  if (choices.takeHome && home) out[BUTTONS.home] = { action: "launch", id: lgHome.HOME_ID };
   for (const [button, target] of Object.entries(choices.shortcuts || {})) {
-    if (target && BUTTONS[button]) out[BUTTONS[button]] = { action: "launch", id: target === "nuvio" ? lg.NUVIO_ID : lgHome.HOME_ID };
+    if (target && BUTTONS[button] && (home || target === "nuvio")) out[BUTTONS[button]] = { action: "launch", id: target === "nuvio" ? lg.NUVIO_ID : lgHome.HOME_ID };
   }
   for (const k of choices.extraKeys || []) {
     const code = Number(k.code);
-    if (Number.isInteger(code) && code > 0 && !PROTECTED.has(code)) out[code] = { action: "launch", id: k.target === "nuvio" ? lg.NUVIO_ID : lgHome.HOME_ID };
+    if (Number.isInteger(code) && code > 0 && !PROTECTED.has(code) && (home || k.target === "nuvio")) out[code] = { action: "launch", id: k.target === "nuvio" ? lg.NUVIO_ID : lgHome.HOME_ID };
   }
   return out;
 }
@@ -251,7 +256,7 @@ async function run({ ip, choices = {}, password }, job) {
         return `Nuvio Legacy ${file.tag} installed`;
       }, { optional: true });
     }
-    await job.run("home", async (step) => {
+    if (homeOf(choices)) await job.run("home", async (step) => {
       const present = await lgHome.detectApps((c, cmd, o) => lg.exec(c, cmd.replace(/luna-send-pub/g, "luna-send"), o), client);
       const tiles = lgHome.chooseTiles(present, { listWorked: present.size >= 3 });
       await installBuffer(client, lgHome.buildIpk(tiles, { homeOnly: homeOnlyOf(choices) }), (sent, total) => step.progress(sent / total * 0.8, "Installing TV Home…"));
@@ -268,15 +273,20 @@ async function run({ ip, choices = {}, password }, job) {
         await lg.exec(client, `[ -x ${ELEVATE} ] && ${ELEVATE} ${INPUTHOOK_ID}.service; true`, { timeoutMs: 30000 });
         const existing = await readKeybinds(client);
         const record = (await store.getDevice(deviceKey))?.lgRoot || {};
-        for (const code of record.binds || []) if (!(code in wanted)) delete existing[code];
+        const owned = new Set(Object.keys(wanted).map(Number));
+        for (const code of record.binds || []) {
+          if (code in wanted) continue;
+          if (!homeOf(choices) && existing[code]?.id === lgHome.HOME_ID) { owned.add(Number(code)); continue; }
+          delete existing[code];
+        }
         await writeKeybinds(client, { ...existing, ...wanted });
         await lg.exec(client, `luna-send -n 1 luna://${INPUTHOOK_ID}.service/start '{}' >/dev/null 2>&1; luna-send -n 1 luna://${INPUTHOOK_ID}.service/autostart '{}' >/dev/null 2>&1; true`, { timeoutMs: 30000 });
-        await store.saveDevice({ id: deviceKey, lgRoot: { ...record, binds: Object.keys(wanted).map(Number) } });
+        await store.saveDevice({ id: deviceKey, lgRoot: { ...record, binds: [...owned] } });
         const names = Object.keys(wanted).map((c) => Object.entries(BUTTONS).find(([, v]) => v === Number(c))?.[0] || `button ${c}`);
         return `${names.join(", ")} now open ${Object.values(wanted).every((b) => b.id === lgHome.HOME_ID) ? "TV Home" : "TV Home or Nuvio"}`;
       });
     }
-    await job.run("boot", async () => {
+    if (homeOf(choices)) await job.run("boot", async () => {
       if (!bootOf(choices)) {
         await lg.exec(client, `rm -f ${BOOT_SCRIPT}`, { timeoutMs: 8000 });
         return homeOnlyOf(choices) ? "Power-on stays on whatever was last on screen (your onn box, an app)" : "LG's normal power-on";
@@ -285,10 +295,10 @@ async function run({ ip, choices = {}, password }, job) {
       await lg.exec(client, `mkdir -p /var/lib/webosbrew/init.d && echo ${Buffer.from(script).toString("base64")} | base64 -d > ${BOOT_SCRIPT} && chmod 755 ${BOOT_SCRIPT}`, { timeoutMs: 10000 });
       return "TV Home opens when the TV turns on";
     });
-    await job.run("finish", async () => {
-      await lg.exec(client, `luna-send -n 1 luna://com.webos.applicationManager/launch ${sq(JSON.stringify({ id: lgHome.HOME_ID }))}`, { timeoutMs: 20000 });
-      await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg-rooted", ip, lastSetup: Date.now(), choices: { ...choices, homeOnly: homeOnlyOf(choices), bootHome: bootOf(choices) } });
-      return "TV Home is open. Press Home to try it.";
+    await store.saveDevice({ id: deviceKey, platform: "lg", profile: "lg-rooted", ip, lastSetup: Date.now(), choices: { ...choices, homeOnly: homeOnlyOf(choices), bootHome: bootOf(choices) } });
+    if (opensOf(choices)) await job.run("finish", async () => {
+      await lg.exec(client, `luna-send -n 1 luna://com.webos.applicationManager/launch ${sq(JSON.stringify({ id: homeOf(choices) ? lgHome.HOME_ID : lg.NUVIO_ID }))}`, { timeoutMs: 20000 });
+      return homeOf(choices) ? "TV Home is open. Press Home to try it." : "Nuvio is opening on the TV";
     }, { optional: true });
   } finally {
     client?.end();

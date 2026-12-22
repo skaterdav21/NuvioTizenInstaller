@@ -155,6 +155,7 @@ async function inspect({ ip, profile }, { onAuthPrompt } = {}) {
   const nuvioInstalled = NUVIO_PKGS.filter((pkg) => device.packages.has(pkg));
   const deviceKey = `android-${device.serial || ip}`;
   const undo = await store.getUndo(deviceKey);
+  const last = (await store.getDevice(deviceKey))?.choices || {};
   const tvName = await readName(adb).catch(() => "");
   const summary = {
     platform: "android",
@@ -190,6 +191,7 @@ async function inspect({ ip, profile }, { onAuthPrompt } = {}) {
       homeStyle: recommendHomeStyle(device)
     },
     debloat: plan,
+    last: { homeMode: last.homeMode, speed: last.speed },
     undoAvailable: Boolean(undo.disabled.length || undo.stockLauncher || undo.homeMode)
   };
   await store.saveDevice({

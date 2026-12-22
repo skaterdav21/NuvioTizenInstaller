@@ -171,6 +171,19 @@ function homeHtml(ipk) {
   const binds2 = JSON.parse(files["/home/root/.config/lginputhook/keybinds.json"]);
   assert.ok(!binds2["1037"] && binds2["1155"] && binds2["773"] && binds2["428"]);
 
+  // No home screen: TV Home, the Home button and power-on are left as they are; Netflix still opens Nuvio.
+  const noHome = { nuvio: "skip", home: false, takeHome: true, homeOnly: true, shortcuts: { netflix: "nuvio", prime: "home" }, extraKeys: [] };
+  assert.deepStrictEqual(lgRoot.stepsFor(noHome).map((s) => s.id), ["connect", "hook"]);
+  assert.deepStrictEqual(lgRoot.stepsFor({ nuvio: "skip", home: false }).map((s) => s.id), ["connect"]);
+  assert.deepStrictEqual(lgRoot.stepsFor({ nuvio: "default", home: false }).map((s) => s.id), ["connect", "nuvio", "finish"]);
+  files.boot = "#!/bin/sh"; const ipkBefore = files.homeIpk;
+  const jobN = jobs.createJob("No home", lgRoot.stepsFor(noHome));
+  await lgRoot.run({ ip, choices: noHome }, jobN); jobN.finish({});
+  assert.ok(jobs.getJob(jobN.id).steps.every((s) => s.status === "done"), JSON.stringify(jobs.getJob(jobN.id).steps));
+  const bindsN = JSON.parse(files["/home/root/.config/lginputhook/keybinds.json"]);
+  assert.strictEqual(bindsN["1037"].id, "space.nuvio.native.legacy"); assert.strictEqual(bindsN["773"].id, lgHome.HOME_ID, "Home button left alone");
+  assert.ok(files.boot && files.homeIpk === ipkBefore, "power-on and TV Home untouched");
+
   await lgRoot.undo({ ip });
   const binds3 = JSON.parse(files["/home/root/.config/lginputhook/keybinds.json"]);
   assert.deepStrictEqual(binds3, { 428: { action: "ignore" } }, "undo leaves only the owner's bindings");
