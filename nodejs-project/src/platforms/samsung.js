@@ -6,6 +6,7 @@ const store = require("../core/store");
 const scan = require("../core/scan");
 const { yearFromModel } = require("./samsung-year");
 const nuvioBasic = require("./nuvio-basic");
+const buttons = require("./samsung-buttons");
 
 let handlers = null;
 function init(handlerMap) {
@@ -55,6 +56,7 @@ async function inspect({ ip }) {
     age,
     tooOld: Boolean(age.year && age.year < 2018) || Boolean(info.legacy),
     recommendations: { nuvio: "legacy", legacyVariant: guessed, app: saved?.choices?.app || "legacy" },
+    buttons: saved?.choices?.buttons || {}, buttonNames: Object.fromEntries(Object.entries(buttons.BUTTONS).map(([k, b]) => [k, b.label])),
     apps: APPS
   };
 }
@@ -67,6 +69,8 @@ function appChoice(choices) {
 
 function stepsFor(choices = {}) {
   const app = appChoice(choices);
+  /* Just the remote buttons this time: no reinstall of Nuvio. */
+  if (choices.buttonsOnly && buttons.buttonSteps(choices).length) return [{ id: "connect", label: "Connect to the TV" }, ...buttons.buttonSteps(choices)];
   const first = app === "basic" ? "Nuvio Basic" : "Nuvio Legacy";
   const steps = [
     { id: "connect", label: "Connect to the TV" },
@@ -75,12 +79,48 @@ function stepsFor(choices = {}) {
     { id: "install", label: `Install ${first} on the TV` }
   ];
   if (app === "both") steps.push({ id: "basic", label: "Build and install Nuvio Basic" });
+  steps.push(...buttons.buttonSteps(choices));
   steps.push({ id: "finish", label: app === "legacy" ? "Open Nuvio" : "Open Nuvio Basic" });
   return steps;
 }
 
+/* Netflix / Prime Video button -> Nuvio: remove the real app, install the stand-in under its ID. */
+async function runButtons({ ip, choices }, job, steps) {
+  for (const def of buttons.buttonSteps(choices)) {
+    const button = def.id.replace("btn-", ""), target = choices.buttons[button], step = steps[def.id];
+    step.start(target === "restore" ? "Removing the stand-in…" : "Checking the TV's apps…");
+    let lastInfo = "";
+    const result = await handlers.get("installer:run")({
+      sender: {
+        send: (_channel, payload) => {
+          const text = String(payload?.text || "");
+          job.log(text, payload?.type || "info");
+          if (/Direct Samsung connection is active/.test(text) && steps.connect.status !== "done") steps.connect.done("Connected");
+          if (/Samsung sign-in needed|Opening Samsung login/.test(text)) step.waiting("Sign in to Samsung in Chrome, then come back here.");
+          else if (/Creating the Samsung certificate/.test(text)) step.resume("Creating the certificate (30-60s)…");
+          else if (/Removing .* so its button|Removed the stand-in|removed\. Reinstall|already opens|Built the .* stand-in/.test(text)) { lastInfo = text; step.detail(text); }
+          else if (/Uploading to TV: (\d+)%/.test(text)) step.progress(Number(text.match(/(\d+)%/)[1]) / 100, "Uploading the stand-in");
+          else if (/vd_appinstall|Installing on the TV/.test(text)) step.detail("Installing the stand-in…");
+        }
+      }
+    }, { platform: "samsung", action: "install", options: { app: "button", ip, button, target, mode: "simple", samsungCert: { auto: true } } });
+    const label = buttons.BUTTONS[button].label;
+    if (!result?.ok) { step.fail(result?.error || `Couldn't change the ${label} button`); continue; }
+    step.done(target === "restore" ? (/already opens/.test(lastInfo) ? `Already opens ${label}` : `Back to ${label}. Press it to reinstall ${label} from the store.`) : `Press ${label} on the remote to open ${buttons.TARGETS[target].label}`);
+  }
+}
+
 async function run({ ip, choices }, job) {
   const app = appChoice(choices);
+  if (choices.buttonsOnly && buttons.buttonSteps(choices).length) {
+    const steps = Object.fromEntries(stepsFor(choices).map((def) => [def.id, job.step(def.id)]));
+    steps.connect.start(`Connecting to ${ip}…`);
+    await runButtons({ ip, choices }, job, steps);
+    if (steps.connect.status !== "done") steps.connect.done("Connected");
+    const saved = await store.getDevice(`samsung-${ip}`);
+    await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, choices: { ...(saved?.choices || {}), buttons: keptButtons(choices) } });
+    return { deviceKey: `samsung-${ip}` };
+  }
   const first = app === "basic" ? "basic" : "legacy";
   const steps = Object.fromEntries(stepsFor(choices).map((def) => [def.id, job.step(def.id)]));
   let current = "connect";
@@ -147,6 +187,8 @@ async function run({ ip, choices }, job) {
     else steps.basic.fail(second?.error || "Nuvio Basic install failed");
   }
 
+  if (buttons.buttonSteps(choices).length) await runButtons({ ip, choices }, job, steps);
+
   const launchApp = app === "legacy" ? "legacy" : "basic";
   const name = launchApp === "basic" ? "Nuvio Basic" : "Nuvio";
   if (steps.finish.status !== "done") {
@@ -156,8 +198,15 @@ async function run({ ip, choices }, job) {
     }).catch(() => null);
     steps.finish.done(launched?.ok ? `${name} is opening on the TV` : `Installed. Open ${name} from the TV's apps.`);
   }
-  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant, app } });
+  await store.saveDevice({ id: `samsung-${ip}`, platform: "samsung", profile: "samsung", ip, lastSetup: Date.now(), choices: { legacyVariant: choices.legacyVariant, app, buttons: keptButtons(choices) } });
   return { deviceKey: `samsung-${ip}` };
+}
+
+/* What the buttons do now, for next time's plan ("restore" means back to the real app). */
+function keptButtons(choices) {
+  const out = {};
+  for (const [k, v] of Object.entries(choices.buttons || {})) if (v && v !== "restore") out[k] = v;
+  return out;
 }
 
 module.exports = { init, inspect, run, stepsFor, variantFromModel, VARIANTS, APPS };

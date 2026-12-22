@@ -1,3 +1,8 @@
+## 1.22.0
+
+- **Samsung: Netflix and Prime Video buttons can open Nuvio.** In the Samsung plan, under **Remote buttons**, pick Nuvio Basic or Nuvio Classic for either button. Samsung has no setting for these buttons: each opens whatever app is installed under that service's ID. So TV Setup removes the real app and installs a tiny stand-in under the same ID that opens Nuvio (falling back to the other Nuvio if that one's missing). **Give it back** removes the stand-in, and pressing the button then offers to reinstall the real app from Samsung's store. If the TV won't let the app be removed, setup says how to delete it with the remote. If it came built into the TV, setup says the button can't be changed. **Only change the buttons this time** skips reinstalling Nuvio.
+- Samsung tips: **Autorun Last App** stays on (it brings Nuvio back at power-on), and Nuvio Legacy's **Quality** setting at 1080p stops it picking 4K files.
+
 ## 1.21.0
 
 - **Nuvio Basic 2.2: subtitles done the way Nuvio does them.** It installs itself on the TV within a few hours; no TV Setup run needed.

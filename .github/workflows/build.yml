@@ -83,6 +83,7 @@ jobs:
           node tests/test-lg-root.js
           node tests/test-self-update.js
           node tests/test-nuvio-basic.js
+          node tests/test-samsung-buttons.js
 
       - name: Prepare signing key
         env:

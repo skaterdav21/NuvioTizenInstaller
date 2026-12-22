@@ -44,6 +44,7 @@ const legacyRepo = "iqui27/nuvio-native-legacy";
 const legacyAppIds = ["NuvioTV002.Nuvio", "NuvioTV002"];
 const nuvioBasic = require("./platforms/nuvio-basic");
 const basicAppIds = nuvioBasic.APP_IDS;
+const samsungButtons = require("./platforms/samsung-buttons");
 const legacyVariants = {
   "40": { pattern: /-NuvioTpk40\.tpk$/i, label: "Tizen 4 / 5 / 5.5 (2018-2020)" },
   "60": { pattern: /-NuvioTpk60\.tpk$/i, label: "Tizen 6 (2021)" },
@@ -2650,6 +2651,55 @@ async function buildBasicPackage(event, options) {
   return built.path;
 }
 
+// Remote buttons (samsung-buttons.js): find the button's real app, remove it, and hand back the
+// stand-in package to install under its ID. "restore" removes our stand-in instead.
+async function samsungRemoveApp(event, transport, isTarget, idsToTry) {
+  for (const id of idsToTry) {
+    const out = await runSamsungShell(event, transport, ["0", "vd_appuninstall", id], {
+      completeWhen: samsungPackageCommandCompletePattern, timeoutMs: 120000
+    }).catch((error) => String(error?.stdout || error?.message || ""));
+    emit(event, { type: "info", text: `Removal with ${id}: ${String(out || "").trim().split(/\r?\n/).pop() || "no answer"}` });
+    const still = await listSamsungApps(event, transport).catch(() => []);
+    if (!still.some(isTarget)) return true;
+  }
+  return false;
+}
+
+async function prepareSamsungButton(event, transport, options) {
+  const button = options.button, to = options.target, b = samsungButtons.BUTTONS[button];
+  if (!b) throw new Error("Unknown remote button.");
+  const apps = await listSamsungApps(event, transport);
+  const found = samsungButtons.inspectButton(apps, button);
+  emit(event, { type: "info", text: `${b.label} button: app ID ${found.appId}${found.real ? ` (${b.label} installed)` : ""}${found.stub ? " (Nuvio stand-in installed)" : ""}.` });
+
+  if (to === "restore") {
+    if (found.stub) {
+      const gone = await samsungRemoveApp(event, transport, (a) => Boolean(samsungButtons.inspectButton([a], button).stub), [found.appId, found.packageId]);
+      if (!gone) throw new Error(`Couldn't remove the Nuvio stand-in. On the TV: Home → Apps → Settings (gear), pick "${samsungButtons.STUB_NAME(button)}" and Delete.`);
+      emit(event, { type: "info", text: `Removed the stand-in. Press the ${b.label} button on the remote to reinstall ${b.label} from Samsung's store.` });
+    } else emit(event, { type: "info", text: `The ${b.label} button already opens ${b.label}.` });
+    return { done: true };
+  }
+
+  if (found.builtIn) {
+    throw new Error(`${b.label} is built into this TV's software (${ids(found.real)}), so its button can't be changed. Try the other button, or use Autorun Last App.`);
+  }
+  if (found.real) {
+    emit(event, { type: "info", text: `Removing ${b.label} so its button can open Nuvio…` });
+    const gone = await samsungRemoveApp(event, transport, (a) => Boolean(samsungButtons.inspectButton([a], button).real), [found.appId, found.packageId]);
+    if (!gone) {
+      throw new Error(`The TV wouldn't let TV Setup remove ${b.label}. On the TV: Home → Apps → Settings (gear) → ${b.label} → Delete, then run setup again. ` +
+        `If Delete is greyed out, ${b.label} came built into this TV and its button can't be changed.`);
+    }
+    emit(event, { type: "info", text: `${b.label} removed. Reinstall it any time from Samsung's store.` });
+  }
+  const built = await samsungButtons.buildStub(button, to, path.join(app.getPath("userData"), "tvsetup", "buttons"), found.appId);
+  emit(event, { type: "info", text: `Built the ${b.label} button stand-in (${built.appId}) that opens ${samsungButtons.TARGETS[to].label}.` });
+  return { packagePath: built.path, appId: built.appId, packageId: built.packageId };
+
+  function ids(a) { return [a?.app_tizen_id, a?.app_id].filter(Boolean).join(", "); }
+}
+
 async function runSamsung(event, action, options) {
   const ip = requireValue(options.ip, "IP Samsung TV");
   const isPlex = options.app === "plex";
@@ -2678,7 +2728,15 @@ async function runSamsung(event, action, options) {
       return;
     }
 
-    const packagePath = isPlex
+    let buttonPlan = null;
+    if (options.app === "button") {
+      buttonPlan = await prepareSamsungButton(event, transport, options);
+      if (buttonPlan.done) return;
+    }
+
+    const packagePath = buttonPlan
+      ? buttonPlan.packagePath
+      : isPlex
       ? bundledPlexPackagePath
       : isBasic
         ? await buildBasicPackage(event, options)

@@ -377,7 +377,7 @@ const OLD_SAMSUNG_TV = {
     "Leave the TV on the stick's HDMI input; at power-on it comes back to it."]
 };
 const AD_CHECKLIST = {
-  samsung: ["Settings → General & Privacy → Terms & Privacy: turn off <b>Viewing Information Services</b> and <b>Interest-Based Advertisement</b>.", "Settings → General → Smart Features: turn off <b>Autorun Smart Hub</b> and <b>Autorun Last App</b>.", "Settings → Support → Terms & Policy: turn off <b>Voice Recognition</b> if you don't use it."],
+  samsung: ["Settings → General & Privacy → Terms & Privacy: turn off <b>Viewing Information Services</b> and <b>Interest-Based Advertisement</b>.", "Settings → General → Smart Features: turn off <b>Autorun Smart Hub</b> (keep <b>Autorun Last App</b> on, so Nuvio comes back at power-on).", "Settings → Support → Terms & Policy: turn off <b>Voice Recognition</b> if you don't use it."],
   lg: ["Settings → General → System → Additional Settings: turn off <b>Home Promotion</b>, <b>Content Recommendation</b> and <b>Advertisement</b>.", "Settings → Support → Privacy & Terms → User Agreements: turn off <b>Viewing Information</b> and <b>Voice Information</b>.", "Settings → General → System → Additional Settings: turn off <b>Live Plus</b>."]
 };
 
@@ -590,7 +590,7 @@ async function connectNow() {
 }
 
 function defaultChoices(s) {
-  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy" };
+  if (s.platform === "samsung") return { legacyVariant: s.recommendations.legacyVariant || "auto", app: s.recommendations.app || "legacy", buttons: { ...(s.buttons || {}) }, buttonsOnly: false };
   if (s.platform === "lg" && s.rootMode) return { nuvio: s.installed?.nuvioVersion ? "skip" : "default", takeHome: true, homeOnly: true, bootHome: false, shortcuts: { netflix: "", prime: "", disney: "" }, extraKeys: [] };
   if (s.platform === "lg") return { nuvio: s.installed?.nuvioVersion ? "default" : "default", home: true, homeOnly: true, bootHome: false };
   const selected = s.debloat.categories.flatMap((c) => c.items.filter((i) => i.selected).map((i) => i.pkg));
@@ -660,6 +660,7 @@ function viewPlan() {
       ${radio("sapp", "basic", app, "Nuvio Basic", "Simple and steady, and quick on older TVs. Always plays the next episode of the show you're watching, picks a normal 1080p English source, skips files Samsung TVs can't play (Dolby Vision only, DTS, TrueHD), and moves to another source if one won't start. Can share Continue Watching with your Nuvio account, and has a phone remote.", s.recommendations.app === "basic")}
       ${radio("sapp", "both", app, "Both", "Nuvio Basic for everyday watching, Nuvio Legacy kept for your account. Two apps in the TV's app bar.", s.recommendations.app === "both")}</div>`;
     if (app !== "legacy") body += basicPanel();
+    body += buttonsPanel(s, c);
     if (app !== "basic") body += `<div class="group"><div class="head"><b>Nuvio Legacy</b><span class="muted">native build, much faster than the web app</span></div>
       <label class="opt"><span class="grow"><span class="t">TV generation</span><span class="d">Picked from the model. Change it if setup says the build doesn't fit.</span>
       <select id="variant" style="margin-top:10px">${Object.entries(s.variants).map(([v, l]) => `<option value="${v}" ${c.legacyVariant === v ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label></div>`;
@@ -704,7 +705,8 @@ function viewPlan() {
   }
   $("view").innerHTML = body;
   bindPlan();
-  setDock("Start setup", s.platform === "android" ? estimate() : "About 2 to 4 minutes", startRun, { pulse: true });
+  if (s.platform === "samsung" && c.buttonsOnly && Object.values(c.buttons || {}).some(Boolean)) setDock("Change the buttons", "About a minute", startRun, { pulse: true });
+  else setDock("Start setup", s.platform === "android" ? estimate() : "About 2 to 4 minutes", startRun, { pulse: true });
 }
 
 const ENGLISH_FIRST = "^(?!.*\\b(ITA|ITALIAN|FRE|FRENCH|TRUEFRENCH|VFF|VOSTFR|GER|GERMAN|DEU|SPA|ESP|SPANISH|LATINO|CASTELLANO|RUS|RUSSIAN|HIN|HINDI|TAM|TAMIL|TEL|TELUGU|KOR|KOREAN|JPN|POR|PT-?BR|DUBLADO|POL|POLISH|TUR|TURKISH|ARA|ARABIC|CHI|CHINESE|UKR|CZE|HUN|NL|DUTCH)\\b)";
@@ -776,17 +778,43 @@ function basicCollect() {
   };
 }
 
+/* Netflix / Prime Video buttons: open Nuvio instead (the real app is removed; undo any time). */
+function buttonsPanel(s, c) {
+  const names = s.buttonNames || { netflix: "Netflix", prime: "Prime Video" };
+  const saved = s.buttons || {};
+  const row = (k) => {
+    const v = (c.buttons || {})[k] || "";
+    const opts = [["", saved[k] ? `Leave as is (opens ${saved[k] === "legacy" ? "Nuvio Classic" : "Nuvio Basic"})` : `Leave as is (opens ${names[k]})`], ["basic", "Nuvio Basic"], ["legacy", "Nuvio Classic (Legacy)"]];
+    if (saved[k]) opts.push(["restore", `Give it back to ${names[k]}`]);
+    return `<label class="opt"><span class="grow"><span class="t">${esc(names[k])} button</span>
+      <select data-btn="${k}" style="margin-top:10px">${opts.map(([o, l]) => `<option value="${o}" ${v === o ? "selected" : ""}>${esc(l)}</option>`).join("")}</select></span></label>`;
+  };
+  const any = Object.values(c.buttons || {}).some(Boolean);
+  return `<div class="group"><div class="head"><b>Remote buttons</b><span class="muted">one press to Nuvio</span></div>
+    <div class="opt" style="padding-bottom:0"><span class="d">Samsung has no setting for these buttons: each opens whatever app is installed under that service's ID. So TV Setup removes the real app and puts a tiny stand-in in its place that opens Nuvio. You lose that app on this TV until you give the button back (then pressing it reinstalls the app from Samsung's store). Not possible if the app came built into the TV; setup will say so.</span></div>
+    ${row("netflix")}${row("prime")}
+    ${any ? toggle("bonly", c.buttonsOnly, "Only change the buttons this time", "Skips reinstalling Nuvio. Quicker if Nuvio is already set up.") : ""}</div>`;
+}
+document.addEventListener("change", (e) => {
+  const k = e.target?.dataset?.btn;
+  if (!k || !state.choices) return;
+  state.choices.buttons = { ...(state.choices.buttons || {}), [k]: e.target.value };
+  if (!Object.values(state.choices.buttons).some(Boolean)) state.choices.buttonsOnly = false;
+  if (state.view === "plan") viewPlan();
+});
+
 function quickAccess(kind, appName = "Nuvio") {
   if (kind !== "samsung") return "";
-  return `<h3>Make ${appName} one press away</h3><p class="small muted">Samsung remotes' Netflix and Prime buttons can't be reassigned, so these get closest.</p>
+  return `<h3>Make ${appName} one press away</h3><p class="small muted">Besides the remote buttons above, these help too.</p>
     <ol class="howto">
       <li><span>Press <b>Home</b>, highlight <b>${appName}</b>, press <b>Down</b> (or hold OK) and choose <b>Move</b>. Put it first in the bar.</span></li>
-      <li><span>Settings → General → Smart Features: turn on <b>Autorun Last App</b>. If ${appName} was on when the TV went off, it comes back in ${appName}.</span></li>
+      <li><span>Settings → General → Smart Features: turn on <b>Autorun Last App</b>. If ${appName} was on when the TV went off, pressing Power brings it straight back.</span></li>
       <li><span>Same page: turn off <b>Autorun Smart Hub</b>, so the Home bar doesn't pop up over it at power-on.</span></li></ol>`;
 }
 function nuvioTips() {
-  return `<h3>Recommended Nuvio settings</h3><p class="small muted">Set these in Nuvio's own Settings with the remote. They fix the wrong-episode autoplay and foreign-language picks in Nuvio Legacy 2.0.8.</p>
+  return `<h3>Recommended Nuvio settings</h3><p class="small muted">Set these in Nuvio Legacy's own Settings with the remote. They work around its wrong-episode autoplay, 4K picks and foreign-language picks.</p>
     <ol class="howto tips">
+      <li><span><b>Quality</b>: 1080p. It's the ceiling for the sources Nuvio picks, so it stops reaching for 4K files the TV struggles with.</span></li>
       <li><span><b>Preload video</b>: Off, and <b>Prepare the source when a title opens</b>: Off. Turn them back on after the next Nuvio update.</span></li>
       <li><span><b>Audio language</b>: English, and turn on <b>Prefer audio language</b>.</span></li>
       <li><span><b>Source filters → Filter sources by name (regex)</b>: set to <b>Prefer</b> and enter this pattern. <button class="link" id="copy-regex">Copy</button><br><code>${esc(ENGLISH_FIRST)}</code></span></li></ol>`;
@@ -819,6 +847,7 @@ function bindPlan() {
   document.querySelectorAll('input[name="lgvar"]').forEach((el) => el.onchange = () => { c.nuvio = el.value; });
   { const el = document.querySelector('input[name="lghome"]'); if (el) el.onchange = () => { c.home = el.checked; }; }
   { const el = document.querySelector('input[name="lgboot"]'); if (el) el.onchange = () => { c.bootHome = el.checked; }; }
+  { const el = document.querySelector('input[name="bonly"]'); if (el) el.onchange = () => { c.buttonsOnly = el.checked; }; }
   { const el = document.querySelector('input[name="lghomeonly"]'); if (el) el.onchange = () => { c.homeOnly = el.checked; if (c.homeOnly) c.bootHome = false; render(); }; }
   { const el = document.querySelector('input[name="takehome"]'); if (el) el.onchange = () => { c.takeHome = el.checked; }; }
   document.querySelectorAll("[data-sc]").forEach((el) => el.onchange = () => { c.shortcuts[el.dataset.sc] = el.value; });
@@ -1033,7 +1062,7 @@ function orsayEvent(payload) {
 async function startRun() {
   const s = state.summary;
   const choices = { ...state.choices };
-  if (s.platform === "samsung" && choices.app && choices.app !== "legacy") {
+  if (s.platform === "samsung" && choices.app && choices.app !== "legacy" && !choices.buttonsOnly) {
     const patch = basicCollect();
     if (patch) {
       try { state.basicCfg = await invoke("basic:setConfig", patch); } catch (e) { toast(e.message, 5000); return; }
