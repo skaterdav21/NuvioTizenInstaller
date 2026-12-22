@@ -649,7 +649,15 @@ var AV = {
   duration: function () { try { return AV.p().getDuration(); } catch (e) { return 0; } },
   seek: function (ms, done) { try { AV.p().seekTo(Math.max(0, Math.floor(ms)), done || function () {}, done || function () {}); } catch (e) { if (done) done(); } },
   tracks: function () { try { return AV.p().getTotalTrackInfo() || []; } catch (e) { return []; } },
-  selectTrack: function (type, idx) { try { AV.p().setSelectTrack(type, idx); return true; } catch (e) { return false; } },
+  /* Samsung only honours this while playing (or paused); any earlier it's quietly ignored. */
+  selectTrack: function (type, idx) {
+    try { var st = AV.p().getState(); if (st !== 'PLAYING' && st !== 'PAUSED') return false; AV.p().setSelectTrack(type, idx); return true; } catch (e) { return false; }
+  },
+  /* The track the TV says it's really playing, or -1 when it won't say. */
+  current: function (type) {
+    try { var l = AV.p().getCurrentStreamInfo() || []; for (var i = 0; i < l.length; i++) if (l[i].type === type && l[i].index != null && !isNaN(+l[i].index)) return +l[i].index; } catch (e) {}
+    return -1;
+  },
   subsOff: function (off) { try { AV.p().setSilentSubtitle(!!off); } catch (e) {} },
   stop: function () { try { AV.p().stop(); } catch (e) {} try { AV.p().close(); } catch (e) {} },
   suspend: function () { try { AV.p().suspend(); } catch (e) {} },
@@ -675,6 +683,7 @@ var H5 = {
   seek: function (ms, done) { try { H5.v.currentTime = ms / 1000; } catch (e) {} if (done) setTimeout(done, 0); },
   tracks: function () { return []; },
   selectTrack: function () { return false; },
+  current: function () { return -1; },
   subsOff: function () {},
   stop: function () { if (H5.v) { H5.v.pause(); H5.v.removeAttribute('src'); try { H5.v.load(); } catch (e) {} } },
   suspend: function () { if (H5.v) H5.v.pause(); },
@@ -892,7 +901,7 @@ var Play = {
     $('osdSrc').innerHTML = esc(Streams.summary(x) + (Play.chain.length > 1 ? '  ·  source ' + (Play.ci + 1) + ' of ' + Play.chain.length : ''));
     UI.loading((Play.resumeAt ? 'Resuming at ' + fmt(Play.resumeAt) : 'Starting') + '\n' + Streams.summary(x));
     Play.startedAt = now();
-    clearTimeout(Play.watchdog);
+    clearTimeout(Play.watchdog); clearTimeout(Play.trackT);
     /* Nothing playing after 35 seconds: treat it as a failure and move on. */
     Play.watchdog = setTimeout(function () { if (!Play.firstTime) Play.fail('took too long to start'); }, 35000);
     var handlers = {
@@ -934,11 +943,32 @@ var Play = {
       else if (tracks[i].type === 'TEXT') Play.text.push(tracks[i]);
     }
     var want = Core.pickAudioTrack(tracks, Store.prefs().lang);
+    /* Only chosen here: applyTracks switches to it once the video is playing. */
     for (i = 0; i < Play.audio.length; i++) if (Play.audio[i].index === want) Play.aIdx = i;
-    if (Play.audio.length > 1 && want >= 0) Play.B.selectTrack('AUDIO', want);
     Play.B.subsOff(true);
     Play.tracksReady = true;
     Play.autoSubs();
+  },
+  /* Switches the TV to the chosen audio and subtitle tracks. Called when playback really starts and when the
+     app comes back to the front; the audio is then checked twice, since a resume or a slow start can undo it. */
+  applyTracks: function () {
+    var a = Play.audio[Play.aIdx];
+    if (Play.audio.length > 1 && a) Play.B.selectTrack('AUDIO', a.index);
+    if (Play.sub.k === 't' && Play.text[Play.sub.i]) Play.B.selectTrack('TEXT', Play.text[Play.sub.i].index);
+    else if (Play.sub.k === 'o') { var ref = Play.refTrack(); if (ref >= 0) Play.B.selectTrack('TEXT', Play.text[ref].index); }
+    clearTimeout(Play.trackT);
+    if (Play.audio.length > 1 && a) Play.trackT = setTimeout(function () { Play.checkAudio(2); }, 1500);
+  },
+  checkAudio: function (left) {
+    if (!Play.active || !Play.firstTime) return;
+    var a = Play.audio[Play.aIdx], cur = Play.B.current('AUDIO'), i;
+    if (!a || cur < 0) return;
+    if (cur !== +a.index) {
+      if (left > 0) Play.B.selectTrack('AUDIO', a.index);
+      /* The TV won't switch: show what's really playing instead of what was asked for. */
+      else for (i = 0; i < Play.audio.length; i++) if (+Play.audio[i].index === cur) { Play.aIdx = i; Play.paintKeys(); Play.paintPicked(); }
+    }
+    if (left > 0) Play.trackT = setTimeout(function () { Play.checkAudio(left - 1); }, 2500);
   },
   /* English subtitles on by default: the file's own English track first, else online English. */
   autoSubs: function () {
@@ -988,7 +1018,7 @@ var Play = {
   onTime: function (ms) {
     if (!Play.active) return;
     if (!Play.firstTime && ms > 0) {
-      Play.firstTime = true; clearTimeout(Play.watchdog); UI.loading(false); Play.osd();
+      Play.firstTime = true; clearTimeout(Play.watchdog); UI.loading(false); Play.applyTracks(); Play.osd();
       Play.showPicked(); Remote.publish();
       var x = Play.chain[Play.ci];
       if (Play.meta) Store.setLastStream(Play.meta.id, x.s);
@@ -1158,7 +1188,8 @@ var Play = {
     var x = Play.chain[Play.ci], r = x.r, line = [Streams.quality(r)], sz = Streams.size(r);
     if (sz) line.push(sz);
     var at = Play.aIdx >= 0 && Play.audio[Play.aIdx] ? Core.trackLanguage(Play.audio[Play.aIdx]) : '';
-    if (Core.isEnglish(at) || r.lang === 'en' || r.lang === 'multi') line.push('English audio');
+    /* Go by the track that's playing; the file's name only counts when the TV doesn't name a language. */
+    if (Core.isEnglish(at) || (!at && r.lang === 'en')) line.push('English audio');
     else if (at) line.push(at.toUpperCase() + ' audio');
     if (Play.sub.k !== 'off') line.push(Play.subLabel(Play.sub) + ' subtitles');
     var name = String(x.s.name || '').split('\n')[0].replace(/\[[^\]]*\]\s*/g, '') || x.s._host || '';
@@ -1222,7 +1253,7 @@ var Play = {
   cycleAudio: function () {
     if (Play.audio.length < 2) { UI.toast('This file has one audio track'); return; }
     Play.aIdx = (Play.aIdx + 1) % Play.audio.length;
-    Play.B.selectTrack('AUDIO', Play.audio[Play.aIdx].index);
+    if (Play.firstTime) Play.applyTracks();
     Play.osd();
   },
   cycleSubs: function () {
@@ -1502,7 +1533,7 @@ var App = {
       else if (Account.on() && now() - Account.lastPull > 60000 && !Play.active) Account.pull();
       if (!Play.active) return;
       if (document.hidden) { Play.save(); Play.B.suspend(); }
-      else { Play.B.restore(); }
+      else { Play.B.restore(); if (Play.firstTime) setTimeout(function () { if (Play.active) Play.applyTracks(); }, 1000); }
     });
     UI.clock(); setInterval(UI.clock, 15000);
     setTimeout(Update.check, 30000); setInterval(function () { if (!Play.active) Update.check(); }, 6 * 3600000);

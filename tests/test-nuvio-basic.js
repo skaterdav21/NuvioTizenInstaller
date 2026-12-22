@@ -215,6 +215,8 @@ t("English only: foreign files never start by themselves, titles don't count as 
   assert.strictEqual(Core.foreignAudio(A("ita", "eng")), false);
   assert.strictEqual(Core.foreignAudio(A("und")), false);
   assert.strictEqual(Core.foreignAudio(A("")), false);
+  assert.strictEqual(Core.foreignAudio(A("notSet", "notSet")), false, "2020 TVs");
+  assert.strictEqual(Core.trackLanguage(A("notSet")[0]), "");
   assert.strictEqual(Core.foreignAudio(A("jpn", "")), false);
   assert.strictEqual(Core.foreignAudio([]), false);
 });

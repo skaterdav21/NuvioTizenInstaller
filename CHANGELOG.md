@@ -1,3 +1,9 @@
+## 1.24.1
+
+- **Nuvio Basic 2.3.1: English audio is really on when it says so.** Samsung ignores an audio switch made before the video is playing, so files that start on another language stayed there while the screen said English. Basic now switches once playback starts, asks the TV which track is on, and tries again if it changed back. If a TV won't switch, the label shows the track that's really playing. Built-in subtitles get the same treatment.
+- The "Best source picked" card names the audio track that's playing. It used to say English for any multi-language file.
+- TVs that report a track's language as "notSet" (some 2020 models) no longer have those files skipped as foreign.
+
 ## 1.24.0
 
 - **Every step is optional, on every TV.**

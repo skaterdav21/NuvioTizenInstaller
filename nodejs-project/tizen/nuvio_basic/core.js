@@ -280,7 +280,7 @@ var Core = (function () {
     for (var i = 0; i < (tracks || []).length; i++) {
       if (tracks[i].type !== 'AUDIO') continue;
       var l = trackLanguage(tracks[i]);
-      if (!l || isEnglish(l) || /^(un|und|unk|unknown|mis|mul|zxx|qaa|null|none|0)$/.test(l) || !/^[a-z]{2,3}([-_]|$)|^[a-z]{4,}$/.test(l)) return false;
+      if (!l || isEnglish(l) || !/^[a-z]{2,3}([-_]|$)|^[a-z]{4,}$/.test(l)) return false;
       seen++;
     }
     return seen > 0;
@@ -289,7 +289,9 @@ var Core = (function () {
   function trackLanguage(tr) {
     var info = {};
     try { info = typeof tr.extra_info === 'string' ? JSON.parse(tr.extra_info) : (tr.extra_info || {}); } catch (e) {}
-    return String(info.language || info.lang || '').toLowerCase();
+    var l = String(info.language || info.lang || '').toLowerCase().replace(/^\s+|\s+$/g, '');
+    /* Ways TVs say "no language given" ("notSet" on some 2020 sets). */
+    return /^(un|und|unk|unknown|undefined|undetermined|not[ _-]?set|mis|mul|zxx|qaa|null|none|n\/a|0)$/.test(l) ? '' : l;
   }
 
   /* SRT or WebVTT text to [{s: ms, e: ms, t: text}], sorted. */

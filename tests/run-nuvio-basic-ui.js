@@ -358,6 +358,33 @@ async function zip0(file) { return (await JSZip.loadAsync(fs.readFileSync(file))
   await page.evaluate(() => { window.__undoTracks(); Play.close(); });
   console.log("ok English only: foreign-only title refused, mislabelled Italian file skipped");
 
+  // ---- A Samsung-like player: track switches before PLAYING are ignored without an error, the file starts on
+  // its Italian track, and the first switch gets undone once (as after a resume).
+  const av = await page.evaluate(() => new Promise((done) => {
+    const s = { state: "NONE", cur: 1, calls: [], undo: true }; let L = {}, t = null, ms = 0;
+    window.__av = s;
+    const lang = (l) => JSON.stringify({ language: l });
+    window.webapis = { avplay: {
+      getState: () => s.state, open: () => { s.state = "IDLE"; }, close: () => { clearInterval(t); s.state = "NONE"; }, stop: () => { clearInterval(t); s.state = "IDLE"; },
+      setDisplayRect() {}, setDisplayMethod() {}, setBufferingParam() {}, setSilentSubtitle() {}, suspend() {}, restore() {}, getDuration: () => 5400000,
+      setListener: (l) => { L = l; }, prepareAsync: (ok) => { setTimeout(() => { s.state = "READY"; ok(); }, 50); }, seekTo: (m, ok) => { ms = m; if (ok) ok(); },
+      pause: () => { s.state = "PAUSED"; }, play: () => { s.state = "PLAYING"; clearInterval(t); t = setInterval(() => { ms += 250; L.oncurrentplaytime(ms); }, 250); },
+      getTotalTrackInfo: () => [{ type: "VIDEO", index: 0, extra_info: "{}" }, { type: "AUDIO", index: 1, extra_info: lang("ita") }, { type: "AUDIO", index: 2, extra_info: lang("eng") }],
+      getCurrentStreamInfo: () => [{ type: "VIDEO", index: 0 }, { type: "AUDIO", index: s.cur }],
+      setSelectTrack: (type, i) => { s.calls.push(s.state + ":" + type + i); if (s.state !== "PLAYING" && s.state !== "PAUSED") return; if (type === "AUDIO") { s.cur = i; if (s.undo) { s.undo = false; setTimeout(() => { s.cur = 1; }, 600); } } }
+    } };
+    Play.start({ id: "tt92", type: "movie", name: "Movie 2" }, null, {});
+    setTimeout(() => {
+      const r = { cur: s.cur, calls: s.calls.slice(), keys: document.getElementById("osdKeys").textContent };
+      Play.cycleAudio(); r.toggled = s.cur; r.keys2 = document.getElementById("osdKeys").textContent;
+      Play.close(); delete window.webapis; done(r);
+    }, 6500);
+  }));
+  assert.strictEqual(av.cur, 2, "really on the English track: " + JSON.stringify(av));
+  assert.ok(av.calls.every((c) => /^PLAYING/.test(c)) && /Audio: ENG/.test(av.keys), JSON.stringify(av));
+  assert.ok(av.toggled === 1 && /Audio: ITA/.test(av.keys2), "one press of Yellow switches: " + JSON.stringify(av));
+  console.log("ok English audio is really playing, and the label matches:", av.calls.join(" "));
+
   // ---- Self-update: a newer release with the bundle is downloaded, checked, kept, and runs after a restart.
   selfUpdate = { ...basic.bundle(), version: "9.9.10" };
   release = { tag_name: "v99.0.1", assets: [{ name: "nuvio-basic-9.9.10.json" }, { name: "nuvio-basic-bundle.json", browser_download_url: `${base}/bundle.json` }] };

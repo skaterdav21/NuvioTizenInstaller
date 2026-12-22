@@ -20,7 +20,7 @@ const JSZip = require("jszip");
 
 const APP_DIR = path.join(__dirname, "..", "..", "tizen", "nuvio_basic");
 const APP_IDS = ["NuvBasic01.NuvioBasic", "NuvBasic01"];
-const VERSION = "2.3.0";
+const VERSION = "2.3.1";
 const NUVIO_URL = "https://api.nuvio.tv";
 // Public (anon) key of Nuvio's backend, the same one Nuvio's own apps ship. Row-level security does the rest.
 const NUVIO_ANON = "eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJyb2xlIjoiYW5vbiIsImlzcyI6InN1cGFiYXNlIiwiaWF0IjoxNzgxNTIxMzQ2LCJleHAiOjE5MzkyMDEzNDZ9.tmQaj682pwzehpqlgCDMnySOqiUvpgRbrE43T4VJpDI";
