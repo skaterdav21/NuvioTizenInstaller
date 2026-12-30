@@ -34,7 +34,124 @@ function cacheRoot() {
 
 // Keys TV Setup owns: a look never sets these, the device's own choices do.
 const OWNED = ["dock_apps", "hidden_apps", "fill_dock", "stock_home_redirect", "power_on_home_always", "app_keys",
-  "open_on_start_choice", "open_on_start_app", "open_on_start_on_wake", "open_on_start_network_wait", "reduced_motion"];
+  "open_on_start_choice", "open_on_start_app", "open_on_start_network_wait"];
+
+// ---------------------------------------------------------------- customization (per TV tweaks)
+// The launcher (com.gathin.tvhome) reads these keys from config.json. A TV keeps its own set of
+// overrides on top of whichever look is picked, so "Customize" tweaks survive a look change.
+// Every control's range and options mirror the launcher's own validation (Config.java), so a value
+// from here can never push the TV past what it accepts.
+const COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6}|[0-9a-fA-F]{8})$/;
+
+// The launcher's effective defaults (res/values), so a slider starts in the right place even when the
+// look leaves a key unset. The look's own config.json is layered over these, then the TV's overrides.
+const DEFAULTS = {
+  background_color: "#000000", accent_color: "",
+  wallpaper: false, wallpaper_dim: 0, wallpaper_rotation_minutes: 15, wallpaper_order: "shuffle",
+  wallpaper_true_color: false, wallpaper_captions: false,
+  cinematic_home: false, cinematic_art: 50, cinematic_scrim: 100, cinematic_dots: true, cinematic_white_focus: false,
+  columns: 4, rows_below_dock: 0, dock_glass: false, dock_opacity: 100, dock_band: true,
+  dock_even_padding: false, dock_title: true, uniform_tiles: false, icon_only_buttons: false, always_show_names: false,
+  app_glow: false, ambient_glow: true, glow_style: "radial", glass_style: "glass", glow_snap: false,
+  advanced_effects: false, reduced_motion: false, focus_overshoot: true, fade_rows: false,
+  show_greeting: true, greeting: "", date_below_clock: false, clock_format: "system", clock_glow: true,
+  home_idle_clock_minutes: 0, clock_wallpaper: false, clock_wallpaper_dim: 50, back_opens_clock: false,
+  show_network_pill: true, show_inputs_pill: true, show_library_pill: true, header_white: false
+};
+
+// Grouped for the phone's Customize sheet. type: bool | int | enum | color | text.
+const CUSTOM_GROUPS = [
+  { id: "backdrop", title: "Backdrop", controls: [
+    { key: "wallpaper", type: "bool", label: "Show a wallpaper", hint: "Off uses the background colour alone." },
+    { key: "background_color", type: "color", label: "Background colour", hint: "Shows when there's no wallpaper." },
+    { key: "wallpaper_dim", type: "int", label: "Dim the wallpaper", min: 0, max: 90, step: 5, unit: "%" },
+    { key: "wallpaper_true_color", type: "bool", label: "True colour", hint: "Full colour instead of a muted tint. Heavier on old TVs." },
+    { key: "wallpaper_rotation_minutes", type: "int", label: "Change picture every", min: 0, max: 240, step: 5, unit: " min", zero: "Never" },
+    { key: "wallpaper_order", type: "enum", label: "Picture order", options: [["shuffle", "Shuffle"], ["sequential", "In order"]] },
+    { key: "wallpaper_captions", type: "bool", label: "Show the place name" }
+  ] },
+  { id: "hero", title: "Focused app artwork", controls: [
+    { key: "cinematic_home", type: "bool", label: "Fill the top with its artwork", hint: "The focused app's banner spreads across the top." },
+    { key: "cinematic_art", type: "int", label: "Artwork strength", min: 0, max: 100, step: 5, unit: "%" },
+    { key: "cinematic_scrim", type: "int", label: "Darken behind it", min: 0, max: 100, step: 5, unit: "%" },
+    { key: "cinematic_dots", type: "bool", label: "Show the row dots" },
+    { key: "cinematic_white_focus", type: "bool", label: "White focus ring" }
+  ] },
+  { id: "layout", title: "Tiles & dock", controls: [
+    { key: "columns", type: "int", label: "Apps across", min: 4, max: 7, step: 1 },
+    { key: "rows_below_dock", type: "int", label: "Extra rows below the dock", min: 0, max: 3, step: 1 },
+    { key: "uniform_tiles", type: "bool", label: "Even-sized tiles" },
+    { key: "always_show_names", type: "bool", label: "Always show app names" },
+    { key: "dock_glass", type: "bool", label: "Frosted glass dock" },
+    { key: "dock_band", type: "bool", label: "Dock band", hint: "Off leaves tiles floating on the wallpaper." },
+    { key: "dock_opacity", type: "int", label: "Dock band opacity", min: 30, max: 100, step: 5, unit: "%" },
+    { key: "dock_even_padding", type: "bool", label: "Even dock spacing" },
+    { key: "dock_title", type: "bool", label: "Name above the dock" },
+    { key: "icon_only_buttons", type: "bool", label: "Icon-only side buttons" }
+  ] },
+  { id: "glow", title: "Glow & motion", controls: [
+    { key: "accent_color", type: "color", label: "Accent colour", hint: "Highlights and glow. Blank keeps the app's own colour." },
+    { key: "app_glow", type: "bool", label: "Glow in the app's colour" },
+    { key: "ambient_glow", type: "bool", label: "Ambient glow" },
+    { key: "glass_style", type: "enum", label: "Focus highlight", options: [["glass", "Glass"], ["rim", "Rim"], ["halo", "Halo"]] },
+    { key: "glow_style", type: "enum", label: "Glow shape", options: [["radial", "Radial"], ["horizon", "Horizon"]] },
+    { key: "glow_snap", type: "bool", label: "Glow snaps to the tile" },
+    { key: "focus_overshoot", type: "bool", label: "Springy focus" },
+    { key: "fade_rows", type: "bool", label: "Fade rows as you scroll" },
+    { key: "advanced_effects", type: "bool", label: "Advanced effects", hint: "Blur and depth. Turn off if the home screen stutters." },
+    { key: "reduced_motion", type: "bool", label: "Reduce motion", hint: "Calmer animations." }
+  ] },
+  { id: "clock", title: "Clock & greeting", controls: [
+    { key: "show_greeting", type: "bool", label: "Show the greeting" },
+    { key: "greeting", type: "text", label: "Greeting words", hint: "Blank uses Good morning / evening.", max: 40 },
+    { key: "date_below_clock", type: "bool", label: "Date under the clock" },
+    { key: "clock_format", type: "enum", label: "Clock", options: [["system", "System"], ["12", "12-hour"], ["24", "24-hour"]] },
+    { key: "clock_glow", type: "bool", label: "Glowing clock" },
+    { key: "home_idle_clock_minutes", type: "int", label: "Clock screensaver after", min: 0, max: 120, step: 1, unit: " min", zero: "Off" },
+    { key: "clock_wallpaper", type: "bool", label: "Keep the wallpaper on the clock" },
+    { key: "clock_wallpaper_dim", type: "int", label: "Dim the clock wallpaper", min: 0, max: 90, step: 5, unit: "%" },
+    { key: "back_opens_clock", type: "bool", label: "Back opens the clock" }
+  ] },
+  { id: "chrome", title: "Pills & header", controls: [
+    { key: "show_network_pill", type: "bool", label: "Wi-Fi pill" },
+    { key: "show_inputs_pill", type: "bool", label: "Inputs pill" },
+    { key: "show_library_pill", type: "bool", label: "App library pill" },
+    { key: "header_white", type: "bool", label: "White header text" }
+  ] }
+];
+
+// Fast lookup: key -> control spec.
+const CONTROLS = new Map();
+for (const g of CUSTOM_GROUPS) for (const c of g.controls) CONTROLS.set(c.key, c);
+
+// Keep only known keys, each coerced and clamped to what the launcher accepts. Anything invalid is dropped.
+function sanitizeOverrides(overrides) {
+  const out = {};
+  if (!overrides || typeof overrides !== "object") return out;
+  for (const [key, raw] of Object.entries(overrides)) {
+    const c = CONTROLS.get(key);
+    if (!c || OWNED.includes(key)) continue;
+    if (c.type === "bool") { if (typeof raw === "boolean") out[key] = raw; }
+    else if (c.type === "int") {
+      const n = Math.round(Number(raw));
+      if (Number.isFinite(n)) out[key] = Math.min(c.max, Math.max(c.min, n));
+    } else if (c.type === "enum") {
+      if (c.options.some(([v]) => v === raw)) out[key] = raw;
+    } else if (c.type === "color") {
+      const v = String(raw || "").trim();
+      if (v === "") { if (key === "accent_color") out[key] = ""; } // blank accent = app's own colour
+      else if (COLOR_RE.test(v)) out[key] = v.length === 4 ? `#${v[1]}${v[1]}${v[2]}${v[2]}${v[3]}${v[3]}` : v;
+    } else if (c.type === "text") {
+      const v = String(raw || "").replace(/[\u0000-\u001f]/g, "").trim().slice(0, c.max || 40);
+      out[key] = v;
+    }
+  }
+  return out;
+}
+
+function customSchema() {
+  return { groups: CUSTOM_GROUPS, defaults: DEFAULTS };
+}
 
 // Buttons that would break the remote if they did something else.
 const PROTECTED = new Map([
@@ -71,11 +188,14 @@ function buttonName(code) {
   return PROTECTED.get(code) || KNOWN.get(code) || `Button ${code}`;
 }
 
-// The launcher config for a device: the look's keys, then TV Setup's. `owned` comes from the device's
-// saved choices (dock, takeover, buttons, power-on app); `device` adjusts for low memory.
-function mergeConfig(lookConfig, owned, device = {}) {
+// The launcher config for a device: the look's keys, the TV's own tweaks, then TV Setup's. `owned` comes
+// from the device's saved choices (dock, takeover, buttons, power-on app); `overrides` are the Customize
+// tweaks; `device` adjusts for low memory. Order matters: Customize goes over the look, then the low-memory
+// trim goes over Customize (a slow TV can't be pushed into heavy effects), then TV Setup's owned keys win.
+function mergeConfig(lookConfig, owned, device = {}, overrides = null) {
   const config = { ...lookConfig };
   for (const key of OWNED) delete config[key];
+  Object.assign(config, sanitizeOverrides(overrides));
   const lowMem = device.memMb && device.memMb < 1700;
   if (lowMem) {
     config.reduced_motion = true;
@@ -195,12 +315,12 @@ async function restartHome(adb) {
 }
 
 // Apply a look with TV Setup's own keys. onProgress(fraction, text).
-async function applyLook(adb, { lookId, owned = {}, device = {}, onProgress = () => {}, configOnly = false }) {
+async function applyLook(adb, { lookId, owned = {}, device = {}, overrides = null, onProgress = () => {}, configOnly = false }) {
   lookId = resolveLookId(lookId);
   const looks = await listLooks();
   if (!looks.some((l) => l.id === lookId)) throw new Error(`Unknown look: ${lookId}`);
   const files = await lookFiles(lookId, (f, text) => onProgress(f * 0.3, text));
-  const config = mergeConfig(files.config, owned, device);
+  const config = mergeConfig(files.config, owned, device, overrides);
   const total = 3 + files.pictures.length;
   let done = 0;
   const tick = (text) => onProgress(++done / total, text);
@@ -263,7 +383,13 @@ async function learnButton(adb, seconds = 12) {
   return found;
 }
 
+// The look's own config.json (unmerged), so the Customize sheet can show where each control starts.
+async function lookConfig(lookId) {
+  lookId = resolveLookId(lookId);
+  try { return JSON.parse(await fsp.readFile(path.join(THEMES_DIR, lookId, "config.json"), "utf8")); } catch { return {}; }
+}
+
 module.exports = {
   listLooks, mergeConfig, resolveLookId, DEFAULT_LOOK, fetchRemote, buttonEntries, parseGetevent, learnButton, applyLook, restartHome, ensureKeyService,
-  buttonName, ACTIONS, PROTECTED, PKG
+  buttonName, ACTIONS, PROTECTED, PKG, sanitizeOverrides, customSchema, lookConfig, CUSTOM_GROUPS, DEFAULTS
 };

@@ -10,12 +10,89 @@
       "oled": true
     },
     {
+      "id": "monarch",
+      "name": "Monarch",
+      "config": "launcher/looks/monarch",
+      "wallpapersFrom": "aerial",
+      "shot": "aerial",
+      "desc": "The flagship look: the focused app's artwork fills the top at full strength behind an amber halo, a frosted glass dock with even spacing floats below, rows fade as you scroll and slow Earth-from-orbit photos drift past. The glowing clock takes over when you step away.",
+      "oled": true
+    },
+    {
+      "id": "vista",
+      "name": "Vista",
+      "config": "launcher/looks/vista",
+      "wallpapersFrom": "stockholm",
+      "shot": "stockholm",
+      "desc": "Projectivy-style: full-colour landscape photography on a rotation, even tiles with their names always showing, a teal rim-light on the focused app and a near-invisible glass dock. The date sits under the clock. Clean and calm.",
+      "oled": false
+    },
+    {
+      "id": "kiosk",
+      "name": "Kiosk",
+      "config": "launcher/looks/kiosk",
+      "shot": "onyx",
+      "desc": "A fast, no-nonsense grid on near-black: six even tiles a row with names always on, a solid dock band and a glowing clock, no wallpaper and reduced motion. The lightest look, made to stay snappy on older boxes.",
+      "oled": true
+    },
+    {
       "id": "nuvio-cinema",
       "name": "Nuvio Cinema",
       "config": "launcher/looks/nuvio-cinema",
       "wallpapersFrom": "aerial",
       "shot": "aerial",
       "desc": "Made for OLED: true black, the focused app's artwork across the top, a glass dock and slow-rotating Earth-from-orbit photos.",
+      "oled": true
+    },
+    {
+      "id": "theater",
+      "name": "Theater",
+      "config": "launcher/looks/theater",
+      "wallpapersFrom": "scenes",
+      "shot": "scenes",
+      "desc": "The big-screen look: the focused app's artwork fills the top behind a glow, a near-invisible glass dock floats at the bottom, and landscape photos drift past every few minutes. The clock takes over when you step away."
+    },
+    {
+      "id": "spotlight",
+      "name": "Spotlight",
+      "config": "launcher/looks/spotlight",
+      "wallpapersFrom": "aerial",
+      "shot": "aerial",
+      "desc": "Apple TV-style on true black: the focused app's art fills the screen at full strength with a soft white focus ring, a frosted five-app dock and uniform tiles. The clock appears after two idle minutes or a press of Back.",
+      "oled": true
+    },
+    {
+      "id": "poster-wall",
+      "name": "Poster Wall",
+      "config": "launcher/looks/poster-wall",
+      "wallpapersFrom": "stockholm",
+      "shot": "stockholm",
+      "desc": "A gallery wall: seven columns of even tiles over a dimmed photo, app names always showing, a rim-lit focus glow and a glass dock band. Made for a big library of apps."
+    },
+    {
+      "id": "aurora-night",
+      "name": "Aurora Night",
+      "config": "launcher/looks/aurora-night",
+      "wallpapersFrom": "stockholm",
+      "shot": "stockholm",
+      "desc": "Deep OLED blue with a mint accent: northern-lights and blue-hour photos that shift with the time of day, a halo focus glow and a glass dock. The place name sits under the buttons.",
+      "oled": true
+    },
+    {
+      "id": "stormglass",
+      "name": "Stormglass",
+      "config": "launcher/looks/stormglass",
+      "wallpapersFrom": "storm",
+      "shot": "storm",
+      "desc": "Heavy glassmorphism: a barely-there frosted band runs the whole row, rim-lit focus, rows that fade as you scroll, over moody true-colour storm photography.",
+      "oled": true
+    },
+    {
+      "id": "neon-pulse",
+      "name": "Neon Pulse",
+      "config": "launcher/looks/neon-pulse",
+      "shot": "onyx",
+      "desc": "No wallpaper, pure black, a violet accent: tiles light up with a halo and ambient glow in the accent colour as you move, and a glowing clock. The lightest of the bold looks.",
       "oled": true
     },
     {

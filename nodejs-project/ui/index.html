@@ -31,6 +31,55 @@
   .look.on { border-color: var(--blue); box-shadow: 0 0 0 3px #3e7bfa33; }
   .look .oled { font-size: 10px; letter-spacing: .06em; color: var(--muted); border: 1px solid var(--edge); border-radius: 6px; padding: 1px 5px; margin-left: auto; }
   .look-desc { padding: 0 16px 12px; font-size: 13px; color: var(--muted); }
+  /* ---- Customize look: live preview + controls ---- */
+  .cz-preview { position: relative; width: 100%; aspect-ratio: 16 / 9; border-radius: 14px; overflow: hidden; background: #000; border: 1px solid var(--edge); }
+  .cz-preview * { box-sizing: border-box; }
+  .cz-wall { position: absolute; inset: 0; background-size: cover; background-position: center; }
+  .cz-scrim { position: absolute; inset: 0; }
+  .cz-art { position: absolute; top: 0; left: 0; right: 0; height: 58%; }
+  .cz-artscrim { position: absolute; top: 0; left: 0; right: 0; height: 58%; background: linear-gradient(180deg, transparent, #000); }
+  .cz-top { position: absolute; top: 7px; left: 10px; right: 10px; display: flex; gap: 6px; align-items: center; }
+  .cz-pill { font-size: 7px; line-height: 1; padding: 3px 6px; border-radius: 999px; background: #ffffff22; color: #fff; backdrop-filter: blur(4px); }
+  .cz-pill.spacer { margin-left: auto; background: none; }
+  .cz-clock { position: absolute; top: 20px; left: 12px; color: #fff; font-weight: 800; font-size: 26px; letter-spacing: .01em; text-shadow: 0 1px 10px #000a; }
+  .cz-greet { position: absolute; top: 50px; left: 13px; color: #ffffffcc; font-size: 9px; }
+  .cz-dock { position: absolute; left: 10px; right: 10px; bottom: 12px; display: flex; gap: 6px; padding: 7px; border-radius: 12px; }
+  .cz-dock.band { background: #10131aee; }
+  .cz-dock.glass { background: #ffffff1f; backdrop-filter: blur(8px); border: 1px solid #ffffff22; }
+  .cz-dock.below { bottom: 40px; }
+  .cz-rows { position: absolute; left: 10px; right: 10px; bottom: 12px; display: flex; flex-direction: column; gap: 5px; }
+  .cz-tile { flex: 1; aspect-ratio: 16 / 10; border-radius: 7px; background: linear-gradient(135deg, #2a2f3a, #171a21); position: relative; display: flex; align-items: flex-end; justify-content: center; overflow: visible; }
+  .cz-tile.uniform { aspect-ratio: 1 / 1; }
+  .cz-tile i { position: absolute; inset: 22% 0 auto 0; margin: 0 auto; width: 34%; aspect-ratio: 1; border-radius: 6px; background: #ffffff2e; }
+  .cz-tile b { position: relative; font-size: 6px; color: #fff; padding-bottom: 3px; opacity: .85; font-weight: 600; max-width: 92%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .cz-tile.focus { transform: scale(1.06); z-index: 2; }
+  .cz-name { position: absolute; left: 12px; bottom: 54px; color: #fff; font-size: 11px; font-weight: 700; text-shadow: 0 1px 8px #000; }
+  .cz-dots { position: absolute; left: 0; right: 0; bottom: 6px; display: flex; gap: 3px; justify-content: center; }
+  .cz-dots s { width: 4px; height: 4px; border-radius: 50%; background: #ffffff55; }
+  .cz-dots s.on { background: #fff; }
+  .cz-ctrl { display: flex; align-items: center; gap: 12px; padding: 11px 16px; border-top: 1px solid var(--edge); }
+  .cz-ctrl:first-child { border-top: 0; }
+  .cz-ctrl .lbl { flex: 1; min-width: 0; }
+  .cz-ctrl .lbl b { font-size: 15px; font-weight: 600; display: block; }
+  .cz-ctrl .lbl span { font-size: 12px; color: var(--muted); display: block; margin-top: 1px; }
+  .cz-sw { position: relative; width: 46px; height: 28px; border-radius: 999px; background: var(--edge); flex: none; cursor: pointer; transition: background .15s; border: 0; }
+  .cz-sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 22px; height: 22px; border-radius: 50%; background: #fff; transition: left .15s; }
+  .cz-sw.on { background: var(--blue); }
+  .cz-sw.on::after { left: 21px; }
+  .cz-num { display: flex; align-items: center; gap: 10px; flex: none; }
+  .cz-num input[type=range] { width: 120px; accent-color: var(--blue); }
+  .cz-num .val { font-size: 13px; color: var(--muted); min-width: 48px; text-align: right; font-variant-numeric: tabular-nums; }
+  .cz-seg { display: flex; gap: 6px; flex: none; flex-wrap: wrap; justify-content: flex-end; max-width: 60%; }
+  .cz-seg button { border: 1px solid var(--edge); background: var(--key-hi); color: var(--text); border-radius: 9px; padding: 7px 11px; font-size: 13px; cursor: pointer; font-weight: 600; }
+  .cz-seg button.on { background: var(--blue); border-color: var(--blue); color: #fff; }
+  .cz-col { display: flex; align-items: center; gap: 8px; flex: none; }
+  .cz-col input[type=color] { width: 34px; height: 34px; border: 1px solid var(--edge); border-radius: 9px; background: none; padding: 2px; cursor: pointer; }
+  .cz-col .hex { font: 13px ui-monospace, monospace; color: var(--muted); min-width: 64px; }
+  .cz-col .clr { border: 1px solid var(--edge); background: var(--key-hi); color: var(--muted); border-radius: 8px; padding: 6px 9px; font-size: 12px; cursor: pointer; }
+  .cz-txt { flex: none; width: 46%; }
+  .cz-txt input { padding: 9px 11px; font-size: 15px; }
+  .cz-gh { padding: 16px 16px 4px; font-size: 13px; letter-spacing: .04em; text-transform: uppercase; color: var(--faint); font-weight: 700; }
+  .cz-actions { position: sticky; bottom: 0; background: linear-gradient(180deg, transparent, var(--body) 24%); padding: 14px 0 4px; display: flex; gap: 10px; }
   .maprow { display: flex; align-items: center; gap: 12px; padding: 12px 16px; }
   .maprow + .maprow { border-top: 1px solid #ffffff0d; }
   .maprow .grow { flex: 1; min-width: 0; }
@@ -1266,8 +1315,11 @@ function openDevice(id) {
       <button class="key" id="dv-lgundo"><span class="glyph">↺</span><span class="grow"><span class="title">Give Home back to LG</span><span class="sub">Removes TV Setup's button mappings and any power-on script</span></span><span class="chev">›</span></button>` : ""}
     ${d.platform === "android" && (d.home || d.choices?.homeStyle === "clean") ? `<h3>Home screen</h3>
       <button class="key" id="dv-look"><span class="glyph">Lk</span><span class="grow"><span class="title">Look</span><span class="sub">${esc(lookName(d.home?.look) || "Plain")}</span></span><span class="chev">›</span></button>
+      <button class="key" id="dv-custom"><span class="glyph">◐</span><span class="grow"><span class="title">Customize &amp; preview</span><span class="sub">${d.home?.overrides && Object.keys(d.home.overrides).length ? `${Object.keys(d.home.overrides).length} tweaks on top` : "Colours, dock, artwork, clock and effects"}</span></span><span class="chev">›</span></button>
       <button class="key" id="dv-keys"><span class="glyph">Bt</span><span class="grow"><span class="title">Remote buttons</span><span class="sub">${(d.home?.buttons || []).length ? `${d.home.buttons.length} mapped` : "Make a spare button open Nuvio"}</span></span><span class="chev">›</span></button>
       <button class="key" id="dv-start"><span class="glyph">On</span><span class="grow"><span class="title">When the TV turns on</span><span class="sub">${d.home?.openOnStart ? `Opens ${esc(appName(d.home.openOnStart))}` : "Shows the home screen"}</span></span><span class="chev">›</span></button>` : ""}
+    ${d.platform === "android" ? `<h3>Rooting</h3>
+      <button class="key" id="dv-root"><span class="glyph">#</span><span class="grow"><span class="title">Root &amp; full Home takeover</span><span class="sub">Check if this TV can be rooted, and use root for a full takeover</span></span><span class="chev">›</span></button>` : ""}
     <div style="height:8px"></div><button class="btn full danger" id="dv-remove">Forget this TV</button>`);
   $("dv-setup").onclick = () => { closeSheet(); go("connect", { target: { profile: d.profile, ip: d.ip, passphrase: "" } }); setTimeout(connectNow, 50); };
   $("dv-open")?.addEventListener("click", async () => { try { await invoke("device:launch", { ip: d.ip, pkg: d.nuvioPkg || nuvioPkgFor(d.choices?.nuvio) }); toast("Opening on the TV"); } catch (e) { toast(e.message); } closeSheet(); });
@@ -1303,6 +1355,8 @@ function openDevice(id) {
   });
   $("dv-rename")?.addEventListener("click", () => { closeSheet(); openRenameSheet(d); });
   $("dv-look")?.addEventListener("click", () => { closeSheet(); openLookSheet(d); });
+  $("dv-custom")?.addEventListener("click", () => { closeSheet(); openCustomizeSheet(d); });
+  $("dv-root")?.addEventListener("click", () => openRootSheet(d));
   $("dv-keys")?.addEventListener("click", () => { closeSheet(); openButtonsSheet(d); });
   $("dv-start")?.addEventListener("click", () => { closeSheet(); openStartSheet(d); });
 }
@@ -1383,13 +1437,215 @@ async function openLookSheet(d) {
   await ensureLooks();
   let pick = d.home?.look === "plain" ? "cleanyourtv" : (d.home?.look || "cleanyourtv");
   const draw = () => {
-    openSheet(`<h2>Look</h2><p class="lede">Pictures and settings go to the TV once; changing later takes about a minute.</p>
+    openSheet(`<h2>Look</h2><p class="lede">Pick a starting look, then fine-tune every detail and preview it before it goes to the TV. Pictures and settings go over once; changing later takes about a minute.</p>
       <div class="group" style="padding-top:8px">${lookGallery(pick)}</div>
-      <button class="btn full primary" id="look-apply">${pick === d.home?.look ? "Send again" : "Use this look"}</button>`);
+      <button class="btn full primary" id="look-custom">Customize &amp; preview…</button>
+      <button class="btn full" id="look-apply">${pick === d.home?.look ? "Send this look again" : "Use this look as-is"}</button>`);
     bindLooks((id) => { pick = id; draw(); });
+    $("look-custom").onclick = () => { closeSheet(); openCustomizeSheet(d, pick); };
     $("look-apply").onclick = () => { closeSheet(); applyHome(d, { look: pick }, "Changing the look"); };
   };
   draw();
+}
+
+// ---------------- Customize the look: live preview + every launcher option ----------------
+function czGlow(vals) {
+  return vals.accent_color || (vals.app_glow ? "#ff7a4d" : "#6f8cff");
+}
+function czClock() {
+  const d = new Date();
+  let h = d.getHours();
+  const m = String(d.getMinutes()).padStart(2, "0");
+  const ampm = h >= 12 ? "PM" : "AM";
+  const h12 = h % 12 || 12;
+  return { "12": `${h12}:${m}`, "24": `${String(h).padStart(2, "0")}:${m}`, system: `${h12}:${m}`, ampm };
+}
+function czGgreet() {
+  const h = new Date().getHours();
+  return h < 12 ? "Good morning" : h < 18 ? "Good afternoon" : "Good evening";
+}
+// Build a representative home-screen preview from the merged config.
+function czPreviewHtml(vals, lookId, look) {
+  const glow = czGlow(vals);
+  const cols = Math.max(4, Math.min(7, vals.columns || 4));
+  const names = ["Nuvio", "Prime Video", "YouTube", "Plex", "Netflix", "Spotify", "Settings"];
+  const focusIdx = Math.min(1, cols - 1);
+  const hasWall = !!vals.wallpaper && (look?.pictures || look?.shot);
+  const bg = hasWall ? "" : `background:${vals.background_color || "#000"};`;
+  let layers = `<div class="cz-base" style="position:absolute;inset:0;${bg}"></div>`;
+  if (hasWall) {
+    const sat = vals.wallpaper_true_color ? "saturate(1)" : "saturate(.55) brightness(.9)";
+    layers += `<div class="cz-wall" style="background-image:url('looks/${lookId}.jpg');filter:${sat}"></div>`;
+    layers += `<div class="cz-scrim" style="background:#000;opacity:${(vals.wallpaper_dim || 0) / 100}"></div>`;
+  }
+  if (vals.cinematic_home) {
+    const art = (vals.cinematic_art ?? 50) / 100;
+    layers += `<div class="cz-art" style="background:linear-gradient(135deg, ${glow}, transparent 70%);opacity:${art}"></div>`;
+    layers += `<div class="cz-artscrim" style="opacity:${(vals.cinematic_scrim ?? 100) / 100}"></div>`;
+  }
+  // header pills
+  const pills = [];
+  if (vals.show_network_pill) pills.push(`<span class="cz-pill">Wi-Fi</span>`);
+  if (vals.show_inputs_pill) pills.push(`<span class="cz-pill">Inputs</span>`);
+  pills.push(`<span class="cz-pill spacer"></span>`);
+  if (vals.show_library_pill) pills.push(`<span class="cz-pill">Apps</span>`);
+  let top = `<div class="cz-top">${pills.join("")}</div>`;
+  // clock + greeting
+  const clk = czClock();
+  const clockText = clk[vals.clock_format] || clk.system;
+  const clockGlow = vals.clock_glow ? `text-shadow:0 0 14px ${glow},0 1px 10px #000a` : "";
+  const headCol = vals.header_white ? "#fff" : "#ffffffee";
+  top += `<div class="cz-clock" style="color:${headCol};${clockGlow}">${clockText}</div>`;
+  if (vals.show_greeting) top += `<div class="cz-greet">${esc(vals.greeting || czGreet())}</div>`;
+  // dock + tiles
+  const bandStyle = vals.dock_band ? `opacity:1;background:rgba(14,17,23,${(vals.dock_opacity ?? 100) / 100})` : "";
+  const dockCls = `cz-dock ${vals.dock_band ? (vals.dock_glass ? "glass" : "band") : ""} ${vals.rows_below_dock ? "below" : ""}`;
+  const pad = vals.dock_even_padding ? "7px" : "7px 10px";
+  let tiles = "";
+  for (let i = 0; i < cols; i++) {
+    const focus = i === focusIdx;
+    let fx = "";
+    if (focus) {
+      if (vals.glass_style === "halo") fx = `box-shadow:0 0 0 2px #fff,0 0 22px 6px ${glow}`;
+      else if (vals.glass_style === "rim") fx = `box-shadow:inset 0 0 0 2px ${glow},0 6px 16px #0008`;
+      else fx = `box-shadow:0 0 0 2px #ffffffcc,0 8px 18px #000a;background:linear-gradient(135deg,#39414f,#20242e)`;
+    }
+    const uni = vals.uniform_tiles ? "uniform" : "";
+    const showName = vals.always_show_names || focus;
+    tiles += `<div class="cz-tile ${uni} ${focus ? "focus" : ""}" style="${fx}"><i></i>${showName ? `<b>${esc(names[i % names.length])}</b>` : ""}</div>`;
+  }
+  let dock = `<div class="${dockCls}" style="padding:${pad};${vals.dock_band && !vals.dock_glass ? bandStyle : ""}">${tiles}</div>`;
+  if (vals.ambient_glow) dock = `<div style="position:absolute;left:0;right:0;bottom:0;height:46%;background:radial-gradient(60% 80% at ${(focusIdx + 0.5) / cols * 100}% 100%, ${glow}55, transparent 70%);pointer-events:none"></div>` + dock;
+  if (vals.dock_title) dock += `<div class="cz-name">${esc(names[focusIdx])}</div>`;
+  if (vals.cinematic_home && vals.cinematic_dots) {
+    let dots = "";
+    for (let i = 0; i < 4; i++) dots += `<s class="${i === 0 ? "on" : ""}"></s>`;
+    dock += `<div class="cz-dots">${dots}</div>`;
+  }
+  return layers + top + dock;
+}
+
+async function openCustomizeSheet(d, lookId) {
+  lookId = lookId || (d.home?.look === "plain" ? "cleanyourtv" : (d.home?.look || "cleanyourtv"));
+  if (!state.czSchema) { try { state.czSchema = await invoke("home:schema"); } catch { state.czSchema = { groups: [], defaults: {} }; } }
+  await ensureLooks();
+  const look = (state.looks || []).find((l) => l.id === lookId) || {};
+  let lookCfg = {};
+  try { lookCfg = await invoke("home:lookConfig", lookId); } catch {}
+  const defaults = state.czSchema.defaults || {};
+  const groups = state.czSchema.groups || [];
+  const baseline = { ...defaults, ...lookCfg };
+  // Saved tweaks always layer on top of whichever look is picked (they survive look changes).
+  const savedOv = d.home?.overrides || {};
+  let vals = { ...baseline, ...savedOv };
+
+  const ctrlHtml = (c) => {
+    const v = vals[c.key];
+    let right = "";
+    if (c.type === "bool") {
+      right = `<button class="cz-sw ${v ? "on" : ""}" data-cz="${c.key}" data-t="bool" role="switch" aria-checked="${!!v}"></button>`;
+    } else if (c.type === "int") {
+      const show = (c.zero !== undefined && Number(v) === c.min) ? c.zero : `${v}${c.unit || ""}`;
+      right = `<div class="cz-num"><input type="range" data-cz="${c.key}" data-t="int" min="${c.min}" max="${c.max}" step="${c.step || 1}" value="${v}"><span class="val">${esc(show)}</span></div>`;
+    } else if (c.type === "enum") {
+      right = `<div class="cz-seg" data-cz="${c.key}" data-t="enum">${c.options.map(([val, lab]) => `<button data-v="${esc(val)}" class="${v === val ? "on" : ""}">${esc(lab)}</button>`).join("")}</div>`;
+    } else if (c.type === "color") {
+      const hex = v && /^#([0-9a-f]{6})$/i.test(v) ? v : "#3e7bfa";
+      right = `<div class="cz-col" data-cz="${c.key}" data-t="color"><input type="color" value="${hex}"><span class="hex">${esc(v || "app colour")}</span>${c.key === "accent_color" ? `<button class="clr">Clear</button>` : ""}</div>`;
+    } else if (c.type === "text") {
+      right = `<div class="cz-txt" data-cz="${c.key}" data-t="text"><input type="text" maxlength="${c.max || 40}" value="${esc(v || "")}" placeholder="Auto"></div>`;
+    }
+    return `<div class="cz-ctrl"><span class="lbl"><b>${esc(c.label)}</b>${c.hint ? `<span>${esc(c.hint)}</span>` : ""}</span>${right}</div>`;
+  };
+
+  const draw = () => {
+    const body = groups.map((g) => `<div class="cz-gh">${esc(g.title)}</div><div class="group" style="padding:0">${g.controls.map(ctrlHtml).join("")}</div>`).join("");
+    const same = lookId === (d.home?.look);
+    openSheet(`<h2>Customize ${esc(look.name || "the look")}</h2>
+      <p class="lede">Every change updates the preview. Nothing reaches the TV until you tap Apply.</p>
+      <div class="cz-preview" id="cz-prev"></div>
+      <p class="small muted" style="margin:8px 2px 14px">Preview is a close approximation. Wallpaper, artwork and motion look richer on the TV.</p>
+      ${body}
+      <div class="cz-actions"><button class="btn" id="cz-reset">Reset to preset</button><button class="btn primary grow" id="cz-apply">${same ? "Apply to the TV" : `Use ${esc(look.name || "look")} + these tweaks`}</button></div>`);
+    drawPreview();
+    bindCtrls();
+    $("cz-reset").onclick = () => { vals = { ...baseline }; draw(); };
+    $("cz-apply").onclick = () => {
+      const overrides = {};
+      for (const g of groups) for (const c of g.controls) {
+        if (JSON.stringify(vals[c.key]) !== JSON.stringify(baseline[c.key])) overrides[c.key] = vals[c.key];
+      }
+      closeSheet();
+      // Same base look -> send overrides only (fast, no picture re-push). New base look -> send both.
+      const patch = same ? { overrides } : { look: lookId, overrides };
+      applyHome(d, patch, same ? "Applying your custom look" : "Applying the new look");
+    };
+  };
+  const drawPreview = () => { const el = $("cz-prev"); if (el) el.innerHTML = czPreviewHtml(vals, lookId, look); };
+  const bindCtrls = () => {
+    document.querySelectorAll(".cz-sw").forEach((el) => el.onclick = () => {
+      const k = el.dataset.cz; vals[k] = !vals[k]; el.classList.toggle("on", vals[k]); el.setAttribute("aria-checked", String(!!vals[k])); drawPreview();
+    });
+    document.querySelectorAll('input[type=range][data-cz]').forEach((el) => el.oninput = () => {
+      const k = el.dataset.cz; vals[k] = Number(el.value);
+      const c = CONTROLS_BYKEY(k); const show = (c && c.zero !== undefined && vals[k] === c.min) ? c.zero : `${vals[k]}${c?.unit || ""}`;
+      el.parentElement.querySelector(".val").textContent = show; drawPreview();
+    });
+    document.querySelectorAll('.cz-seg[data-cz]').forEach((seg) => seg.querySelectorAll("button").forEach((b) => b.onclick = () => {
+      const k = seg.dataset.cz; vals[k] = b.dataset.v; seg.querySelectorAll("button").forEach((x) => x.classList.toggle("on", x === b)); drawPreview();
+    }));
+    document.querySelectorAll('.cz-col[data-cz]').forEach((col) => {
+      const k = col.dataset.cz; const inp = col.querySelector("input[type=color]"); const hex = col.querySelector(".hex"); const clr = col.querySelector(".clr");
+      inp.oninput = () => { vals[k] = inp.value; hex.textContent = inp.value; drawPreview(); };
+      if (clr) clr.onclick = () => { vals[k] = ""; hex.textContent = "app colour"; drawPreview(); };
+    });
+    document.querySelectorAll('.cz-txt[data-cz] input').forEach((inp) => inp.oninput = () => {
+      const k = inp.closest(".cz-txt").dataset.cz; vals[k] = inp.value; drawPreview();
+    });
+  };
+  // flat lookup for slider value formatting
+  const _byKey = {};
+  for (const g of groups) for (const c of g.controls) _byKey[c.key] = c;
+  function CONTROLS_BYKEY(k) { return _byKey[k]; }
+  draw();
+}
+
+// ---------------- Rooting (Android TV / Fire TV / Google TV) ----------------
+const ROOT_BADGE = { rooted: ["Rooted", "var(--green)"], likely: ["Likely rootable", "var(--green)"], maybe: ["Maybe rootable", "var(--yellow)"], unlikely: ["Not rootable", "var(--muted)"] };
+async function openRootSheet(d) {
+  openSheet(`<div class="listen"><div class="ring"></div><h2>Checking the TV…</h2><p class="lede">Reading its root and bootloader state.</p></div>`);
+  let res;
+  try { res = await invoke("root:check", { ip: d.ip }); }
+  catch (e) { toast(e.message, 5000); closeSheet(); return; }
+  const o = res.outlook || {}, p = res.probe || {};
+  const [badge, color] = ROOT_BADGE[o.level] || ROOT_BADGE.maybe;
+  const facts = [];
+  if (p.bootloaderUnlocked) facts.push("Bootloader unlocked");
+  else if (p.bootloaderLocked) facts.push("Bootloader locked");
+  if (p.soc) facts.push(p.soc[0].toUpperCase() + p.soc.slice(1));
+  if (p.magisk) facts.push("Magisk");
+  if (p.adbRoot && !p.magisk) facts.push("ADB root");
+  const link = o.url ? `<p style="margin:10px 0 0"><a class="link" href="${esc(o.url)}">${esc(o.method || "Open the rooting guide")} ›</a></p>` : "";
+  openSheet(`<h2>Rooting</h2>
+    <p class="lede">${esc(res.device?.model || tvLabel(d))}${res.device?.os ? `, ${esc(res.device.os)}` : ""}</p>
+    <div class="group" style="padding:14px 16px;margin-bottom:14px">
+      <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px"><span class="pill" style="color:${color};border:1px solid ${color}">${badge}</span>${facts.length ? `<span class="small muted">${esc(facts.join(" · "))}</span>` : ""}</div>
+      <p style="margin:0;font-size:14px;line-height:1.5">${esc(o.text || "")}</p>${link}
+    </div>
+    ${o.canTakeover ? `<button class="btn full primary" id="root-take">Full Home takeover (uses root)</button>
+      <p class="small muted" style="margin:8px 2px 12px">Makes the clean home screen the real default and turns off the stock launcher. Works even on Fire TV and Google TV, where the non-root setup can only redirect the Home button. Undoable.</p>
+      <button class="btn full" id="root-undo">Give Home back to the stock launcher</button>`
+      : `<p class="small muted" style="margin:2px 2px">TV Setup can't unlock a bootloader for you (that needs a PC with fastboot and wipes the TV). The non-root clean home screen still redirects the Home button. If you root the TV yourself with the guide above, re-open this and TV Setup will finish a full takeover with root.</p>`}`);
+  $("root-take")?.addEventListener("click", async () => {
+    closeSheet();
+    try { const { jobId } = await invoke("root:takeover", { ip: d.ip, deviceKey: d.id }); state.log = []; state.job = { id: jobId, status: "running", steps: [], title: "Full Home takeover" }; keepAwake(true); go("run"); }
+    catch (e) { toast(e.message, 5000); }
+  });
+  $("root-undo")?.addEventListener("click", async () => {
+    closeSheet();
+    try { const { jobId } = await invoke("root:undo", { ip: d.ip, deviceKey: d.id }); state.log = []; state.job = { id: jobId, status: "running", steps: [], title: "Giving Home back" }; keepAwake(true); go("run"); }
+    catch (e) { toast(e.message, 5000); }
+  });
 }
 
 async function loadTargets(d) {

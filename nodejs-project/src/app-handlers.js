@@ -16,6 +16,7 @@ const orsay = require("./platforms/orsay");
 const nuvioBasic = require("./platforms/nuvio-basic");
 const looks = require("./platforms/looks");
 const lgRoot = require("./platforms/lg-root");
+const androidRoot = require("./platforms/android-root");
 const selfUpdate = require("./core/self-update");
 
 const APP_VERSION = (() => {
@@ -143,6 +144,56 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
   });
   handlers.set("lgroot:learn", async (_event, request) => lgRoot.learnButton(request));
   handlers.set("lgroot:undo", async (_event, request) => lgRoot.undo(request));
+
+  // Android TV / Fire TV / Google TV rooting: read the TV's root + bootloader state and say what's possible.
+  handlers.set("root:check", async (_event, request = {}) => {
+    const adb = await android.getConnection(request.ip, { onAuthPrompt: () => broadcast("device:authPrompt", { ip: request.ip }) });
+    const device = await android.readDevice(adb);
+    const p = await androidRoot.probe(adb);
+    return {
+      device: { manufacturer: device.manufacturer, model: device.model, codename: device.device, os: device.os, isFire: device.isFire, isGoogleTv: device.isGoogleTv },
+      probe: p,
+      outlook: androidRoot.rootOutlook(device, p)
+    };
+  });
+  // When the TV already has root: use it to make our home screen the real default (sticks on Fire/Google TV).
+  handlers.set("root:takeover", async (_event, request = {}) => startJob("Full Home takeover with root", [
+    { id: "connect", label: "Connect to the TV" },
+    { id: "takeover", label: "Make the clean home screen the default Home" }
+  ], (job) => (async () => {
+    let adb;
+    await job.run("connect", async (step) => {
+      adb = await android.getConnection(request.ip, { onAuthPrompt: () => step.waiting("On the TV, choose Allow on \"Allow USB debugging?\" and tick Always allow.") });
+      const d = await android.readDevice(adb);
+      return `${d.manufacturer} ${d.model}`.trim();
+    });
+    await job.run("takeover", async (step) => {
+      const record = (await store.getDevice(request.deviceKey)) || {};
+      const style = request.style || (record.choices?.homeStyle === "horizon" ? "horizon" : "clean");
+      step.detail("Asking the TV for root and taking over Home…");
+      const res = await androidRoot.fullTakeover(adb, { style });
+      await store.updateUndo(request.deviceKey, (undo) => ({ ...undo, rootDisabled: [...new Set([...(undo.rootDisabled || []), ...res.disabled])] }));
+      return res.disabled.length ? `Home set to the clean screen; disabled ${res.disabled.length} stock launcher${res.disabled.length > 1 ? "s" : ""}` : "Clean home set as the default Home";
+    });
+    return { ip: request.ip, deviceKey: request.deviceKey };
+  })()));
+  handlers.set("root:undo", async (_event, request = {}) => startJob("Giving Home back", [
+    { id: "connect", label: "Connect to the TV" },
+    { id: "restore", label: "Turn the stock launcher back on" }
+  ], (job) => (async () => {
+    let adb;
+    await job.run("connect", async (step) => {
+      adb = await android.getConnection(request.ip, { onAuthPrompt: () => step.waiting("On the TV, choose Allow on \"Allow USB debugging?\"") });
+      return "Connected";
+    });
+    await job.run("restore", async () => {
+      const undo = await store.getUndo(request.deviceKey);
+      const res = await androidRoot.undoTakeover(adb, { disabled: undo.rootDisabled || [] });
+      await store.updateUndo(request.deviceKey, (u) => ({ ...u, rootDisabled: [] }));
+      return res.enabled.length ? `Turned ${res.enabled.length} stock launcher${res.enabled.length > 1 ? "s" : ""} back on` : "Nothing to restore";
+    });
+    return { ip: request.ip };
+  })()));
   // "Only when I press Home" for TV Home on LG (rooted or Developer Mode).
   handlers.set("lg:homeOnly", async (_event, request = {}) => {
     const record = await store.getDevice(`lg-${request.ip}`);
@@ -173,12 +224,15 @@ function register(handlers, { userDataDir, bundledDir, broadcast }) {
 
   // Android home screen: looks, remote buttons, the app that opens at power-on.
   handlers.set("home:looks", async () => looks.listLooks());
+  // The Customize sheet's controls and launcher defaults, plus a look's own starting values.
+  handlers.set("home:schema", async () => looks.customSchema());
+  handlers.set("home:lookConfig", async (_event, id) => looks.lookConfig(id));
   handlers.set("home:apps", async (_event, request) => android.listApps(request));
   handlers.set("home:learn", async (_event, request) => android.learnButton(request));
   handlers.set("home:actions", async () => looks.ACTIONS);
   handlers.set("home:apply", async (_event, request) => startJob("Updating the home screen", [
     { id: "connect", label: "Connect to the TV" },
-    { id: "home", label: request.look ? "Apply the new look" : "Update remote buttons and power-on app" }
+    { id: "home", label: request.look ? "Apply the new look" : (request.overrides !== undefined ? "Apply your custom look" : "Update remote buttons and power-on app") }
   ], (job) => android.customizeHome(request, job)));
   handlers.set("device:remove", async (_event, id) => { await store.removeDevice(id); return true; });
   handlers.set("device:list", async () => store.listDevices());

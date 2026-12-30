@@ -291,12 +291,13 @@ async function setupHome(adb, job, step, device, choices, deviceKey, dockApps) {
     openOnWake: choices.openOnWake ?? saved.openOnWake ?? false
   };
   const lookId = (await looks.listLooks()).length ? looks.resolveLookId(choices.look || saved.look) : "";
+  const overrides = choices.overrides !== undefined ? looks.sanitizeOverrides(choices.overrides) : (saved.overrides || null);
   const writeHome = async (configOnly) => {
     if (lookId) {
-      await looks.applyLook(adb, { lookId, owned, device, configOnly, onProgress: (f, text) => step.progress(f, text) });
+      await looks.applyLook(adb, { lookId, owned, device, overrides, configOnly, onProgress: (f, text) => step.progress(f, text) });
       return true;
     }
-    const config = looks.mergeConfig({ show_greeting: false }, owned, device);
+    const config = looks.mergeConfig({ show_greeting: false }, owned, device, overrides);
     return pushLauncherConfig(adb, config);
   };
   // The look can turn on the launcher's key service (redirect, remote buttons): remember the list from before it.
@@ -307,7 +308,7 @@ async function setupHome(adb, job, step, device, choices, deviceKey, dockApps) {
   let written = false;
   try { written = await writeHome(false); } catch (error) { job.log(`Couldn't apply the look (${error.message}); using the plain screen.`); written = await pushLauncherConfig(adb, looks.mergeConfig({}, owned, device)); }
   if (!written) job.log("Couldn't write the dock layout; the home screen uses its defaults.");
-  await store.saveDevice({ id: deviceKey, home: { look: lookId, dockApps, stockHome: owned.stockHome, buttons: owned.buttons, openOnStart: owned.openOnStart, openOnWake: owned.openOnWake, memMb: device.memMb || 0 } });
+  await store.saveDevice({ id: deviceKey, home: { look: lookId, dockApps, stockHome: owned.stockHome, buttons: owned.buttons, openOnStart: owned.openOnStart, openOnWake: owned.openOnWake, overrides: overrides || undefined, memMb: device.memMb || 0 } });
 
   await store.updateUndo(deviceKey, (undo) => ({ ...undo, stockLauncher: stock || undo.stockLauncher, homeMode: choices.homeMode }));
 
@@ -552,7 +553,7 @@ function defaultDock(choices, device) {
 
 // ---- Home screen look, remote buttons, power-on app (after setup) ------------------------
 
-async function customizeHome({ ip, deviceKey, look, buttons, openOnStart, openOnWake }, job) {
+async function customizeHome({ ip, deviceKey, look, buttons, openOnStart, openOnWake, overrides }, job) {
   let adb;
   let device;
   await job.run("connect", async (step) => {
@@ -571,14 +572,19 @@ async function customizeHome({ ip, deviceKey, look, buttons, openOnStart, openOn
       openOnStart: openOnStart ?? saved.openOnStart ?? "",
       openOnWake: openOnWake ?? saved.openOnWake ?? false
     };
+    // Customize tweaks: when the sheet sends them, they replace the TV's set; otherwise keep what's saved.
+    const tweaks = overrides !== undefined ? looks.sanitizeOverrides(overrides) : (saved.overrides || null);
+    const tweaksChanged = overrides !== undefined;
     const lookId = looks.resolveLookId(look || saved.look);
+    // A look change re-sends the pictures; buttons or Customize alone just re-send the config.
     const configOnly = lookId === saved.look && !look;
     const before = (await adb.shell("settings get secure enabled_accessibility_services")).trim();
-    await looks.applyLook(adb, { lookId, owned, device, configOnly, onProgress: (f, text) => step.progress(f, text) });
+    await looks.applyLook(adb, { lookId, owned, device, overrides: tweaks, configOnly, onProgress: (f, text) => step.progress(f, text) });
     await store.updateUndo(deviceKey, (undo) => ({ ...undo, accessibility: undo.accessibility ?? before }));
-    await store.saveDevice({ id: deviceKey, home: { ...saved, look: lookId, ...owned, memMb: device.memMb || 0 } });
+    await store.saveDevice({ id: deviceKey, home: { ...saved, look: lookId, ...owned, overrides: tweaks && Object.keys(tweaks).length ? tweaks : undefined, memMb: device.memMb || 0 } });
     const parts = [];
     if (!configOnly) parts.push(`${(await looks.listLooks()).find((l) => l.id === lookId)?.name || lookId} look applied`);
+    else if (tweaksChanged) parts.push(Object.keys(tweaks).length ? "Custom look applied" : "Look reset to the preset");
     if (owned.buttons.length) parts.push(`${owned.buttons.length} remote button${owned.buttons.length > 1 ? "s" : ""} mapped`);
     if (owned.openOnStart) parts.push(`${appLabel(owned.openOnStart)} opens when the TV turns on`);
     return parts.join(", ") || "Home screen updated";

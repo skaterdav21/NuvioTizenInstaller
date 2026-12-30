@@ -1,3 +1,12 @@
+## 1.25.0
+
+- **Design your TV home screen, and see it before it lands.** The clean home screen (the CleanYourTV launcher) has always supported a deep set of looks, but there was no way to touch any of it from the phone. Open a saved Android TV, tap **Customize & preview**, and you get a live on-phone preview of the home screen with every option grouped and adjustable: wallpaper and how often it rotates, the focused app's cinematic artwork, accent colour, the glass/rim/halo focus highlight and glow, columns and tile style, dock glass and opacity, the clock, greeting and date, and the Wi-Fi, inputs and app pills. Nothing reaches the TV until you tap Apply, and your tweaks ride on top of whichever look you pick, so they survive a look change.
+- **Three new looks**, built from the setups people share on r/AndroidTV:
+  - **Monarch**, the new flagship: the focused app's artwork fills the top behind an amber halo, a frosted glass dock floats below, rows fade as you scroll and Earth-from-orbit photos drift past.
+  - **Vista**, Projectivy style: full-colour landscape photography on a rotation, even tiles with names always showing, a teal rim-light and a near-invisible glass dock.
+  - **Kiosk**: a fast, no-wallpaper grid with reduced motion, made to stay snappy on older boxes.
+- **Rooting, on Android TV, Fire TV and Google TV.** A new **Root & full Home takeover** panel reads the TV's root and bootloader state and tells you whether it's rootable and with which community method, with a tappable link (NVIDIA Shield, Walmart onn., Xiaomi Mi Box, Fire TV, generic MediaTek and Amlogic boxes). TV Setup can't unlock a bootloader for you (that needs a PC with fastboot and wipes the TV), so there it is a check and a guide. When a box already has root, TV Setup uses it to make the clean home screen the real default and turn the stock launcher off, which sticks even on Fire TV and Google TV, where the non-root setup can only redirect the Home button. Undoable.
+
 ## 1.24.1
 
 - **Nuvio Basic 2.3.1: English audio is really on when it says so.** Samsung ignores an audio switch made before the video is playing, so files that start on another language stayed there while the screen said English. Basic now switches once playback starts, asks the TV which track is on, and tries again if it changed back. If a TV won't switch, the label shows the track that's really playing. Built-in subtitles get the same treatment.
